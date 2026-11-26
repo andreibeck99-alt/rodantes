@@ -39,7 +39,7 @@ Use uma conta Google **da empresa ou criada só para isso** (ex.: `rodantes.clea
 | `sincronizar.py` + `config.ini.exemplo` | Atualização do dashboard (agendável). |
 | `tools/gerar_itm_js.py` | Copia as tabelas de `tabelas_itm.py` para `app/itm.js`. |
 | `tools/gerar_icones.py` | Gera os ícones PNG (fundo amarelo, letra R). |
-| `tools/gerar_hash_pin.py` | Gera sal + hash de PIN para cadastrar o 1º ADMIN direto na planilha. |
+| `tools/gerar_hash_pin.py` | Gera sal + hash de PIN (alternativa ao menu Rodantes → Cadastrar ADMIN). |
 | `tests/` | Testes (Node, pytest, Playwright). |
 
 O agente fica na raiz do projeto (`[agente] pasta = .` no `config.ini`); a `base_inspecoes_app.json` é criada e mantida ali pelo `mesclar-base`. Se o agente rodar em outra pasta, aponte `[agente] pasta` para ela.
@@ -71,16 +71,16 @@ Os dois backends têm o mesmo contrato e as mesmas regras: token do aparelho, s�
 ### Opção 1 – Google Apps Script + Google Planilha
 
 1. Crie uma Planilha Google vazia → **Extensões → Apps Script**.
-2. Cole o conteúdo de `server/apps_script/Code.gs`. Em **Configurações do projeto** marque "Mostrar appsscript.json" e cole `server/apps_script/appsscript.json`.
-3. Em **Configurações do projeto → Propriedades do script**, crie:
-   - `TOKENS_APARELHO` = um ou mais tokens longos e aleatórios, separados por vírgula (ex.: gere com `python -c "import secrets;print(secrets.token_urlsafe(32))"`);
-   - `TOKEN_AGENTE` = outro token, só para o `sincronizar.py`.
-4. No editor, execute **`configurarPlanilha`** uma vez (cria as abas `inspecoes`, `cancelamentos`, `inspetores`, `frotas`, com colunas em texto puro).
-5. Primeiro ADMIN – escolha um caminho:
-   - rode `python tools/gerar_hash_pin.py`, e cole na aba `inspetores` uma linha: `matricula | nome | ADMIN | sal | pin_hash | TRUE`; **ou**
-   - preencha `MATRICULA`, `NOME`, `PIN` em `criarPrimeiroAdmin()`, execute uma vez e **apague o PIN do código**.
-6. Cadastre as frotas (aba `frotas`) ou deixe o `sincronizar.py` publicar a partir do Planejamento.
-7. **Implantar → Nova implantação → App da Web**, executar como "Eu", acesso "Qualquer pessoa". Copie a URL `https://script.google.com/macros/s/.../exec`.
+2. No `Código.gs`, apague o conteúdo e cole `server/apps_script/Code.gs`. (Opcional: em **Configurações do projeto ⚙** marque "Mostrar arquivo de manifesto 'appsscript.json' no editor" e cole `server/apps_script/appsscript.json`; ou só escolha o fuso **São Paulo** ali.) Salve (Ctrl+S).
+3. Volte à planilha e **recarregue a página (F5)**. Aparece o menu **Rodantes**:
+   - **1. Preparar planilha** – cria as abas `inspecoes`, `cancelamentos`, `inspetores`, `frotas`. Na primeira vez o Google pede autorização: *Revisar permissões* → sua conta → *Avançado* → *Acessar (não seguro)* → *Permitir* (é o seu próprio script). Depois clique no item de novo.
+   - **2. Gerar tokens** – grava `TOKENS_APARELHO` e `TOKEN_AGENTE` nas Propriedades do script e mostra os dois. Guarde-os em local seguro. Se rodar de novo, pede confirmação, porque trocar os tokens desliga os celulares e o agente.
+   - **3. Cadastrar ADMIN** – pergunta matrícula, nome e PIN (duas vezes). Na aba `inspetores` ficam só o sal e o hash; o PIN não é gravado.
+   - **Mostrar tokens** – mostra de novo os tokens.
+   (Sem o menu: crie as propriedades à mão em **Configurações do projeto → Propriedades do script** e use `python tools/gerar_hash_pin.py` para o ADMIN.)
+4. Cadastre as frotas (aba `frotas`) ou deixe o `sincronizar.py` publicar a partir do Planejamento.
+5. No editor: **Implantar → Nova implantação** → engrenagem *Selecionar tipo* → **App da Web**; *Executar como*: **Eu**; *Quem pode acessar*: **Qualquer pessoa** → **Implantar**. Copie a **URL do app da Web** (`https://script.google.com/macros/s/.../exec`).
+6. Teste no navegador: `<URL>?op=cadastro&token=<TOKEN DOS CELULARES>` deve mostrar `{"ok":true,...}` com o seu ADMIN; sem token, `{"ok":false,"erro":"Token inválido."...}`.
 
 Os aparelhos usam *Tipo de servidor = Google Apps Script*, a URL `/exec` e um token de `TOKENS_APARELHO`. A cada mudança no `Code.gs`, faça **Gerenciar implantações → editar → Nova versão** (a URL continua a mesma).
 

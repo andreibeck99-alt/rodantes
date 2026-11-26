@@ -27,17 +27,28 @@ function ambiente(props) {
     return s;
   }
   const ss = { getSheetByName: (n) => abas[n] || null, insertSheet: (n) => (abas[n] = Aba(n)) };
+  const ui = {
+    respostas: [], alertas: [], Button: { OK: 'OK', YES: 'YES', NO: 'NO' }, ButtonSet: { OK: 1, OK_CANCEL: 2, YES_NO: 3 },
+    prompt() { const t = ui.respostas.shift(); return { getSelectedButton: () => (t === null ? 'CANCEL' : 'OK'), getResponseText: () => t }; },
+    alert(...a) { ui.alertas.push(a.join(' | ')); return ui.confirmar || 'NO'; },
+    createMenu() { return { addItem() { return this; }, addSeparator() { return this; }, addToUi() {} }; }
+  };
   const ctx = {
-    SpreadsheetApp: { getActiveSpreadsheet: () => ss, openById: () => ss },
-    PropertiesService: { getScriptProperties: () => ({ getProperty: (k) => props[k] ?? null, setProperty: (k, v) => { props[k] = v; } }) },
+    SpreadsheetApp: { getActiveSpreadsheet: () => ss, openById: () => ss, getUi: () => ui },
+    PropertiesService: { getScriptProperties: () => ({ getProperty: (k) => props[k] ?? null, setProperty: (k, v) => { props[k] = v; }, setProperties: (o) => { Object.assign(props, o); } }) },
     LockService: { getScriptLock: () => ({ tryLock: () => true, releaseLock() {} }) },
     ContentService: { MimeType: { JSON: 'json' }, createTextOutput: (s) => ({ texto: s, setMimeType() { return this; } }) },
-    Utilities: {}, JSON, Date, Object, Array, String, Number, Math, isFinite, Error
+    Utilities: {
+      getUuid: () => crypto.randomUUID(),
+      DigestAlgorithm: { SHA_256: 'sha256' }, Charset: { UTF_8: 'utf8' },
+      computeDigest: (_alg, txt) => Array.from(crypto.createHash('sha256').update(txt, 'utf8').digest()).map((b) => (b > 127 ? b - 256 : b))
+    },
+    SpreadsheetApp_ui: null, JSON, Date, Object, Array, String, Number, Math, isFinite, Error
   };
   vm.createContext(ctx);
   vm.runInContext(fs.readFileSync(path.join(__dirname, '../../server/apps_script/Code.gs'), 'utf8'), ctx);
   ctx.configurarPlanilha();
-  return { ctx, abas };
+  return { ctx, abas, ui, props };
 }
 
 const post = (ctx, corpo) => JSON.parse(ctx.doPost({ postData: { contents: JSON.stringify(corpo) } }).texto);
@@ -105,4 +116,27 @@ test('publicar cadastro substitui as frotas', () => {
   assert.equal(c.frotas.length, 1);
   assert.equal(c.frotas[0].ult_horimetro, 50);
   assert.ok(c.atualizado_em);
+});
+
+test('menu da planilha: gera tokens (sem trocar sem confirmação) e cadastra ADMIN com PIN em hash', () => {
+  const { ctx, abas, ui, props } = ambiente({});
+  ctx.onOpen();
+  ctx.menuGerarTokens();
+  const ap = props.TOKENS_APARELHO, ag = props.TOKEN_AGENTE;
+  assert.match(ap, /^[0-9a-f]{64}$/); assert.match(ag, /^[0-9a-f]{64}$/); assert.notEqual(ap, ag);
+  assert.ok(ui.alertas.at(-1).includes(ap) && ui.alertas.at(-1).includes(ag));
+  ctx.menuGerarTokens();                                   // recusa a troca (resposta NO)
+  assert.equal(props.TOKENS_APARELHO, ap);
+  ui.respostas = ['900', 'Responsável Fictício', '13579', '13579'];
+  ctx.menuCadastrarAdmin();
+  const l = abas.inspetores.dados[1];
+  assert.equal(JSON.stringify(l.slice(0, 3)), JSON.stringify(['900', 'Responsável Fictício', 'ADMIN']));
+  assert.equal(l[4], hash(l[3], '13579'));                  // mesma regra de hash do app
+  assert.ok(!l.join('|').includes('13579'));                // o PIN não fica na planilha
+  const c = get(ctx, { op: 'cadastro', token: ap });       // e o token gerado já vale no app
+  assert.equal(c.inspetores[0].perfil, 'ADMIN');
+  ui.respostas = ['901', 'Outro', '12', '12'];              // PIN curto: não cadastra
+  ctx.menuCadastrarAdmin();
+  assert.match(ui.alertas.at(-1), /4 a 6/);
+  assert.equal(abas.inspetores.dados.length, 2);
 });

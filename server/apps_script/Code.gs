@@ -328,19 +328,78 @@ function opPublicarCadastro(frotas) {
   return { ok: true, frotas: frotas.length };
 }
 
-/**
- * Utilitário do editor: grava o primeiro ADMIN. Preencha os 3 valores, execute uma vez e APAGUE o PIN daqui.
- * (Alternativa sem PIN no código: tools/gerar_hash_pin.py gera sal e hash para colar na aba inspetores.)
- */
-function criarPrimeiroAdmin() {
-  var MATRICULA = '', NOME = '', PIN = '';
-  if (!MATRICULA || !NOME || !/^\d{4,6}$/.test(PIN)) throw new Error('Preencha MATRICULA, NOME e PIN (4 a 6 dígitos).');
-  var sal = Utilities.getUuid().replace(/-/g, '');
-  var bytes = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, sal + ':' + PIN, Utilities.Charset.UTF_8);
-  var hash = bytes.map(function (b) { return ('0' + (b & 0xff).toString(16)).slice(-2); }).join('');
-  comTrava(function () {
-    var ex = inspetores().filter(function (x) { return x.matricula === MATRICULA; })[0];
-    var obj = { matricula: MATRICULA, nome: NOME, perfil: 'ADMIN', sal: sal, pin_hash: hash, ativo: true, atualizado_em: agora(), atualizado_por: 'editor' };
-    if (ex) atualizarLinha('inspetores', ex._linha, obj); else acrescentar('inspetores', [obj]);
-  });
+/* ------------------------------------------------------------ menu "Rodantes" na planilha */
+
+/** Cria o menu ao abrir a planilha (recarregue a planilha depois de colar o código). */
+function onOpen() {
+  SpreadsheetApp.getUi().createMenu('Rodantes')
+    .addItem('1. Preparar planilha', 'menuPrepararPlanilha')
+    .addItem('2. Gerar tokens', 'menuGerarTokens')
+    .addItem('3. Cadastrar ADMIN', 'menuCadastrarAdmin')
+    .addSeparator()
+    .addItem('Mostrar tokens', 'menuMostrarTokens')
+    .addToUi();
+}
+
+function menuPrepararPlanilha() {
+  configurarPlanilha();
+  SpreadsheetApp.getUi().alert('Planilha preparada: abas inspecoes, cancelamentos, inspetores e frotas.');
+}
+
+function novoToken() {
+  return (Utilities.getUuid() + Utilities.getUuid()).replace(/-/g, '');
+}
+
+/** Gera TOKENS_APARELHO e TOKEN_AGENTE nas Propriedades do script. Pede confirmação antes de trocar. */
+function menuGerarTokens() {
+  var ui = SpreadsheetApp.getUi(), props = PropertiesService.getScriptProperties();
+  if (props.getProperty('TOKENS_APARELHO') || props.getProperty('TOKEN_AGENTE')) {
+    var r = ui.alert('Os tokens já existem', 'Trocar os tokens desliga os celulares e o agente até serem reconfigurados. Trocar mesmo assim?', ui.ButtonSet.YES_NO);
+    if (r !== ui.Button.YES) return;
+  }
+  props.setProperties({ TOKENS_APARELHO: novoToken(), TOKEN_AGENTE: novoToken() });
+  menuMostrarTokens();
+}
+
+function menuMostrarTokens() {
+  var p = PropertiesService.getScriptProperties();
+  SpreadsheetApp.getUi().alert('Tokens (guarde em local seguro; não mande por grupo de mensagens)',
+    'TOKEN DOS CELULARES (digitar na configuração do app):\n' + (p.getProperty('TOKENS_APARELHO') || '(não gerado)') +
+    '\n\nTOKEN DO AGENTE (variável RODANTES_TOKEN_AGENTE no PC do laudo):\n' + (p.getProperty('TOKEN_AGENTE') || '(não gerado)'),
+    SpreadsheetApp.getUi().ButtonSet.OK);
+}
+
+function hashPin(sal, pin) {
+  var bytes = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, sal + ':' + pin, Utilities.Charset.UTF_8);
+  return bytes.map(function (b) { return ('0' + (b & 0xff).toString(16)).slice(-2); }).join('');
+}
+
+/** Pergunta matrícula, nome e PIN e grava o ADMIN (só sal e hash; o PIN não fica salvo). */
+function menuCadastrarAdmin() {
+  var ui = SpreadsheetApp.getUi();
+  function perguntar(titulo, texto) {
+    var r = ui.prompt(titulo, texto, ui.ButtonSet.OK_CANCEL);
+    if (r.getSelectedButton() !== ui.Button.OK) throw ErroApi('Cancelado.');
+    return String(r.getResponseText() || '').trim();
+  }
+  try {
+    var m = perguntar('Cadastrar ADMIN (1/4)', 'Matrícula:');
+    if (!/^[A-Za-z0-9._-]{1,30}$/.test(m)) throw ErroApi('Matrícula inválida.');
+    var nome = perguntar('Cadastrar ADMIN (2/4)', 'Nome:');
+    if (!nome) throw ErroApi('Informe o nome.');
+    var pin = perguntar('Cadastrar ADMIN (3/4)', 'PIN (4 a 6 dígitos):');
+    if (!/^\d{4,6}$/.test(pin)) throw ErroApi('O PIN tem de ter 4 a 6 dígitos.');
+    if (perguntar('Cadastrar ADMIN (4/4)', 'Repita o PIN:') !== pin) throw ErroApi('Os PINs não conferem.');
+    var sal = Utilities.getUuid().replace(/-/g, '');
+    comTrava(function () {
+      var ex = inspetores().filter(function (x) { return x.matricula === m; })[0];
+      var obj = { matricula: m, nome: nome.slice(0, 120), perfil: 'ADMIN', sal: sal, pin_hash: hashPin(sal, pin), ativo: true,
+        atualizado_em: agora(), atualizado_por: 'planilha' };
+      if (ex) atualizarLinha('inspetores', ex._linha, obj); else acrescentar('inspetores', [obj]);
+      PropertiesService.getScriptProperties().setProperty('CADASTRO_ATUALIZADO_EM', agora());
+    });
+    ui.alert('ADMIN ' + nome + ' (' + m + ') cadastrado. Entre no app com essa matrícula e PIN.');
+  } catch (e) {
+    ui.alert('Não cadastrado: ' + e.message);
+  }
 }
