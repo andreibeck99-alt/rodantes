@@ -8,7 +8,7 @@ Aplicativo web instalável para lançar no campo, **sem sinal**, as inspeções 
    fila de envio                         ou API Python (SQLite)
 ```
 
-> **Antes de usar em campo:** o `app/itm.js` vem com **tabelas ITM de exemplo** (fictícias) e o app mostra uma faixa vermelha avisando. Gere as tabelas reais (seção 2).
+> O `app/itm.js` já traz as **tabelas ITM oficiais** de `tabelas_itm.py` (CH570/CH670 jul/2014 e CH950 Rev.1 2020) e os limites `LIMITE_GIRO`/`LIMITE_DESTRUICAO`. Se o `tabelas_itm.py` mudar, gere de novo (seção 2).
 
 ---
 
@@ -16,6 +16,7 @@ Aplicativo web instalável para lançar no campo, **sem sinal**, as inspeções 
 
 | Caminho | O que é |
 |---|---|
+| `rodantes_agente.py`, `exportar_dashboard.py`, `tabelas_itm.py` | O agente da Clealco (planejamento, auditoria, dashboard) e as tabelas ITM oficiais. |
 | `app/` | O PWA (HTML + CSS + JS puro, sem build). É só esta pasta que vai para o servidor web. |
 | `app/itm.js` | Tabelas ITM e cálculo do % de desgaste/índice (gerado a partir do `tabelas_itm.py`). |
 | `app/sw.js` | Service worker: precache, cache-first, limpeza de caches antigos, Background Sync. |
@@ -28,29 +29,25 @@ Aplicativo web instalável para lançar no campo, **sem sinal**, as inspeções 
 | `tools/gerar_hash_pin.py` | Gera sal + hash de PIN para cadastrar o 1º ADMIN direto na planilha. |
 | `tests/` | Testes (Node, pytest, Playwright). |
 
-Os arquivos do agente (`rodantes_agente.py`, `exportar_dashboard.py`, `tabelas_itm.py`, `base_inspecoes_app.json`) ficam na pasta do agente; o `sincronizar.py` aponta para ela em `[agente] pasta`.
+O agente fica na raiz do projeto (`[agente] pasta = .` no `config.ini`); a `base_inspecoes_app.json` é criada e mantida ali pelo `mesclar-base`. Se o agente rodar em outra pasta, aponte `[agente] pasta` para ela.
 
 ---
 
-## 2. Tabelas ITM (obrigatório)
+## 2. Tabelas ITM
 
-Com o `tabelas_itm.py` oficial na raiz do projeto (ou em outra pasta):
+O `app/itm.js` é gerado a partir do `tabelas_itm.py` (formato `TABELAS[modelo][COMPONENTE] = (descrição, instrumento, [11 medidas de 0% a 100%])`, com `ELO`, `BUCHA`, `PASSO`, `ROLETE_INF`, `ROLETE_SUP`, `MOTRIZ`, `RODA_GUIA`) e copia também `LIMITE_GIRO` e `LIMITE_DESTRUICAO`. Se as tabelas mudarem:
 
 ```bash
-python tools/gerar_itm_js.py --origem C:\caminho\do\agente
+python tools/gerar_itm_js.py
 ```
 
-O script procura no módulo um dicionário `{modelo: {componente: [11 medidas de 0% a 100%]}}` (nomes aceitos: `TABELAS`, `TABELAS_ITM`, `ITM`, `TABELA_ITM`; componentes `elo`, `bucha`, `passo`, `rol_inf`, `rol_sup`, `motriz`, `guia` e apelidos comuns). Se o arquivo usar outro formato, ajuste a função `extrair()` do script.
-
-Depois **suba a versão** em `app/sw.js` (`VERSAO`) e em `app/app.js` (`VERSAO_APP`) para os aparelhos baixarem a nova tabela, e rode o teste que compara o JS com o Python:
+Depois **suba a versão** em `app/sw.js` (`VERSAO`) e em `app/app.js` (`VERSAO_APP`) para os aparelhos baixarem a nova tabela, e rode o teste que compara o JS com `tabelas_itm.pct_desgaste` (pontos da tabela, meios de faixa, abaixo do novo, extrapolação e saturação em 150%, nos dois modelos) e confere os limites:
 
 ```bash
 npm test
 ```
 
-Com `tabelas_itm.py` na raiz, o teste usa o arquivo real e chama `tabelas_itm.pct_desgaste(modelo, componente, medida)`. Se a sua função tiver outros nomes de componente, informe o mapa em `ITM_NOMES` (ex.: `ITM_NOMES='{"rol_inf":"rolete_inferior"}'`).
-
-Regras do cálculo: interpolação linear entre os pontos de 10 em 10%, extrapolação pela última faixa até 150%, medida em branco não vira desgaste, medida "mais nova" que o 0% dá 0%. Selo: verde < 70%, amarelo 70–99%, vermelho ≥ 100%.
+Regras (as mesmas do agente): interpolação linear entre os pontos de 10 em 10%, extrapolação pela última faixa até 150%, medida em branco não vira desgaste, medida "mais nova" que o 0% dá 0%. A roda guia é medida em profundidade (cresce com o desgaste) e o CH950 não tem tabela de passo. O índice da fase usa o % da **média das medidas** LE/LD, como o `cenario_e_planejamento` do agente. Selo: verde < 70%, amarelo 70–99%, vermelho ≥ 100%.
 
 ---
 
@@ -158,6 +155,10 @@ Passos executados: baixa `leitura.json` (`autorizados`, `docs`, `cancelamentos`)
 
 Opções úteis: `--laudo`, `--entradas`, `--saida`, `--dash`, `--agente-dir`, `--python`, `--backend`, `--endpoint`, `--log`, `--seco` (roda tudo sem gravar no backend), `-v`. Se os cabeçalhos da aba Planejamento forem diferentes, informe-os em `[planejamento] col_*`. Log rotativo em `logs/sincronizar.log`. Código de saída: 0 ok, 1 falha de sincronização, 2 configuração, 3 erro inesperado.
 
+Detalhes que importam para o agente:
+- `autorizados` exportado pelo backend lista **todos os inspetores cadastrados, inclusive desativados**. O backend já recusa, na chegada, inspeção de quem não está autorizado; e o `ler_inspecoes_app` descarta tudo de quem está fora da lista, então listar só os ativos apagaria do dashboard o histórico de quem foi desativado.
+- No cadastro publicado, `ult_horimetro` vem de `horimetro_painel` (o valor lido no equipamento), não de `horimetro_atual` (acumulado corrigido após zeramento), porque o PWA compara com o que o inspetor digita. O resultado é o mesmo do `dash/cadastro_app.json` gerado pelo `exportar_dashboard.py` (o teste de integração confere).
+
 O PWA **não** repete regras do agente: cancelada fora do cálculo, laudo prevalece sobre inspeção com mesma frota/data/horímetro, planejamento por tendência de desgaste e horímetro (1500 h até o giro e 1000 h na 2ª vida são só referência).
 
 ### Agendar
@@ -187,7 +188,7 @@ npm run test:py          # API FastAPI e sincronizar.py com backend e agente fal
 npm run test:e2e         # Playwright: offline → recarregar offline → online sem duplicar; ADMIN cancela; não autorizado bloqueado
 ```
 
-O teste do `sincronizar.py` usa `tests/fixtures/agente_falso/` (um agente de mentira) porque o real precisa do laudo. O e2e sobe a API real numa base temporária com PINs e frotas fictícios.
+`tests/test_agente_real.py` roda o fluxo inteiro com o agente **real** (`rodantes_agente.py`, `exportar_dashboard.py`, `tabelas_itm.py`) e a API real, sobre um laudo sintético em CSV com ciclos completos de CH570 e CH950 e inspeções lançadas como o PWA lança: confere a base, os 16 datasets, a inspeção cancelada fora do cálculo, a duplicada do laudo ignorada, os status no backend e o cadastro publicado. `tests/test_sincronizar.py` usa um agente falso (`tests/fixtures/agente_falso/`) para testar os dois tipos de backend e as falhas (token errado, mescla que apaga registros). O e2e sobe a API real numa base temporária com PINs e frotas fictícios.
 
 **Lighthouse (PWA):** a categoria PWA saiu do Lighthouse 12; use a versão 11:
 

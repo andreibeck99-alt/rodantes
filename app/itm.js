@@ -8,33 +8,35 @@
   'use strict';
 
   /* ITM-INICIO */
-  var ITM_FICTICIO = true;
-  var ITM_ORIGEM = "tests/fixtures/itm_ficticio/tabelas_itm.py";
+  var ITM_FICTICIO = false;
+  var ITM_ORIGEM = "tabelas_itm.py";
+  var LIMITES_ITM = {"1": {"elo": 50.0, "passo": 70.0, "bucha": 100.0}, "2": {"elo": 100.0, "passo": 100.0, "bucha": 100.0}};
   var TABELAS = {
     "CH570": {
-      "elo": [40.0, 39.5, 39.0, 38.5, 38.0, 37.4, 36.8, 36.2, 35.5, 34.8, 34.0],
-      "bucha": [47.0, 46.7, 46.4, 46.0, 45.7, 45.3, 44.9, 44.5, 44.0, 43.5, 43.0],
-      "passo": [171.5, 172.0, 172.5, 173.0, 173.5, 174.0, 174.6, 175.2, 175.8, 176.4, 177.0],
-      "rol_inf": [160.0, 158.8, 157.6, 156.4, 155.2, 154.0, 152.6, 151.2, 149.8, 148.0, 146.0],
-      "rol_sup": [115.0, 114.0, 113.0, 112.0, 111.0, 110.0, 109.0, 108.0, 107.0, 106.0, 105.0],
-      "motriz": [30.0, 29.2, 28.4, 27.6, 26.8, 26.0, 25.2, 24.4, 23.6, 22.8, 22.0],
-      "guia": [25.0, 24.0, 23.0, 22.0, 21.0, 20.0, 19.0, 18.0, 17.0, 16.0, 15.0]
+      "elo": [98.0, 97.1, 96.2, 95.0, 93.9, 92.8, 91.7, 90.5, 89.7, 88.6, 86.5],
+      "bucha": [13.0, 12.2, 11.2, 9.6, 8.8, 8.2, 7.4, 6.8, 5.4, 4.9, 4.5],
+      "passo": [684.2, 685.5, 687.0, 688.5, 690.1, 691.8, 693.5, 695.5, 697.5, 699.7, 702.0],
+      "rol_inf": [200.0, 197.7, 195.3, 192.9, 190.6, 188.2, 185.8, 183.3, 180.9, 178.5, 176.0],
+      "rol_sup": [150.0, 149.2, 148.2, 147.1, 145.9, 144.7, 143.4, 141.9, 140.4, 138.7, 137.0],
+      "motriz": [187.0, 186.2, 184.9, 183.7, 182.3, 180.5, 179.1, 177.3, 175.9, 174.6, 173.5],
+      "guia": [23.0, 23.7, 24.4, 25.2, 26.0, 26.8, 27.7, 28.7, 29.8, 30.8, 32.0]
     },
     "CH950": {
-      "elo": [44.0, 43.4, 42.8, 42.2, 41.6, 41.0, 40.3, 39.6, 38.9, 38.2, 37.5],
-      "bucha": [52.0, 51.6, 51.2, 50.8, 50.4, 50.0, 49.5, 49.0, 48.5, 48.0, 47.5],
-      "rol_inf": [180.0, 178.6, 177.2, 175.8, 174.4, 173.0, 171.4, 169.8, 168.2, 166.4, 164.5],
-      "rol_sup": [125.0, 124.0, 123.0, 122.0, 121.0, 120.0, 119.0, 118.0, 117.0, 116.0, 115.0],
-      "motriz": [34.0, 33.1, 32.2, 31.3, 30.4, 29.5, 28.6, 27.7, 26.8, 25.9, 25.0],
-      "guia": [28.0, 26.9, 25.8, 24.7, 23.6, 22.5, 21.4, 20.3, 19.2, 18.1, 17.0]
+      "elo": [132.0, 131.2, 130.2, 129.2, 128.1, 127.0, 125.8, 124.5, 123.2, 121.8, 120.4],
+      "bucha": [13.7, 13.2, 12.7, 12.2, 11.7, 11.2, 10.6, 9.2, 7.6, 5.8, 4.1],
+      "rol_inf": [227.0, 224.1, 221.1, 218.1, 214.9, 211.8, 208.5, 205.2, 201.7, 198.2, 194.6],
+      "rol_sup": [187.5, 184.8, 182.1, 179.4, 176.5, 173.6, 170.6, 167.5, 164.3, 160.6, 155.1],
+      "motriz": [222.5, 220.9, 219.2, 217.4, 215.3, 213.2, 211.3, 209.4, 207.3, 205.2, 203.0],
+      "guia": [22.0, 22.7, 23.4, 24.1, 24.9, 25.6, 26.4, 27.3, 28.1, 29.1, 30.0]
     }
   };
   /* ITM-FIM */
 
   var PCT_MAX = 150;
 
-  /* Limites do índice da fase (% do componente que equivale a índice 100). */
-  var LIMITES = {
+  /* Limites do índice da fase (% do componente que equivale a índice 100).
+     Vêm de LIMITE_GIRO / LIMITE_DESTRUICAO do tabelas_itm.py quando gerados. */
+  var LIMITES = (typeof LIMITES_ITM !== 'undefined' && LIMITES_ITM) || {
     1: { elo: 50, passo: 70, bucha: 100 },   // 1ª vida: caminho até o giro
     2: { elo: 100, passo: 100, bucha: 100 }  // 2ª vida (girada): caminho até a troca
   };
@@ -132,7 +134,7 @@
   /**
    * Prévia do índice da fase.
    * fase 1 = 1ª vida (limites elo 50, passo 70, bucha 100); fase 2 = girada (todos 100).
-   * Índice = maior (% médio LE/LD ÷ limite × 100) entre elo, bucha e passo.
+   * Índice = maior (% da medida média LE/LD ÷ limite × 100) entre elo, bucha e passo.
    */
   function previa(modelo, ficha, fase) {
     fase = fase === 2 || fase === '2' ? 2 : 1;
@@ -140,7 +142,9 @@
     var comps = [], governa = null, indice = null;
     ['elo', 'bucha', 'passo'].forEach(function (c) {
       if (!temTabela(modelo, c)) return;
-      var pm = media(pctDesgaste(modelo, c, ficha[c + '_le']), pctDesgaste(modelo, c, ficha[c + '_ld']));
+      // como o agente: % da média das medidas LE/LD (não a média dos %)
+      var mm = media(numero(ficha[c + '_le']), numero(ficha[c + '_ld']));
+      var pm = mm === null ? null : pctDesgaste(modelo, c, mm);
       if (pm === null) return;
       var rel = pm / lim[c] * 100;
       comps.push({ componente: c, nome: NOMES[c], pct: pm, limite: lim[c], indice: rel });

@@ -47,8 +47,10 @@ COLUNAS_PLANEJAMENTO = {
     "modelo": ["modelo"],
     "unidade": ["unidade", "usina"],
     "frente": ["frente", "frente_atual"],
-    "ult_horimetro": ["ultimo_horimetro", "ult_horimetro", "horimetro_ultima_inspecao", "horimetro_atual", "horimetro"],
-    "ult_data": ["ultima_data", "ult_data", "data_ultima_inspecao", "ultima_inspecao", "data"],
+    # horimetro_painel = o que o inspetor lê no equipamento (o agente guarda em horimetro_atual o acumulado
+    # corrigido após zeramento). O PWA compara com o valor digitado, por isso o painel vem primeiro.
+    "ult_horimetro": ["horimetro_painel", "ultimo_horimetro", "ult_horimetro", "horimetro_ultima_inspecao", "horimetro_atual", "horimetro"],
+    "ult_data": ["data_ultima_inspecao", "ultima_data", "ult_data", "ultima_inspecao", "data"],
     "fase": ["fase", "vida", "fase_atual"],
     "prioridade": ["prioridade", "prior", "ordem_prioridade"],
 }

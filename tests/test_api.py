@@ -75,6 +75,9 @@ def test_inspecao_idempotente_e_autorizacao(cli):
     # inspetor desativado deixa de poder enviar
     cli.post("/api/inspetores", headers=AP, json={"matricula": "900", "inspetor": inspetor("101", ativo=False)})
     assert cli.post("/api/inspecoes", headers=AP, json={"registros": [reg(ts=9)]}).json()["recusados"]
+    # ...mas o que ele já lançou continua indo para o agente (autorizados inclui desativados)
+    e = cli.get("/api/exportar", headers=AG).json()
+    assert "101" in e["autorizados"] and any(d["autor"] == "101" for d in e["docs"])
 
 
 def test_validacao_da_ficha(cli):

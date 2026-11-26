@@ -8,10 +8,9 @@ const { execFileSync } = require('node:child_process');
 const RAIZ = path.resolve(__dirname, '..', '..');
 const ITM = require(path.join(RAIZ, 'app', 'itm.js'));
 
-// Usa o tabelas_itm.py real se estiver na raiz do projeto; senão, a fixture fictícia.
-const real = fs.existsSync(path.join(RAIZ, 'tabelas_itm.py'));
-const ITM_DIR = process.env.ITM_DIR ||
-  (real ? RAIZ : path.join(RAIZ, 'tests', 'fixtures', 'itm_ficticio'));
+// Compara com o tabelas_itm.py oficial da raiz do projeto (ou ITM_DIR).
+const ITM_DIR = process.env.ITM_DIR || RAIZ;
+const real = fs.existsSync(path.join(ITM_DIR, 'tabelas_itm.py'));
 const PY = process.env.PYTHON || (process.platform === 'win32' ? 'python' : 'python3');
 
 function referencia(amostras) {
@@ -44,7 +43,8 @@ test('tabelas carregadas para CH570 e CH950, 11 pontos cada', () => {
     for (const [c, t] of Object.entries(ITM.TABELAS[m])) assert.equal(t.length, 11, `${m}/${c}`);
   }
   assert.ok(!ITM.temTabela('CH950', 'passo'), 'CH950 não tem tabela de passo');
-  if (real) assert.equal(ITM.ITM_FICTICIO, false, 'rode tools/gerar_itm_js.py com o tabelas_itm.py real');
+  assert.ok(real, 'tabelas_itm.py não encontrado');
+  assert.equal(ITM.ITM_FICTICIO, false, 'rode tools/gerar_itm_js.py com o tabelas_itm.py real');
 });
 
 test('pctDesgaste igual a tabelas_itm.pct_desgaste (amostras dos dois modelos)', () => {
@@ -87,9 +87,31 @@ test('selos: verde < 70, amarelo 70–99, vermelho ≥ 100', () => {
   assert.equal(ITM.corSelo(null), '');
 });
 
-test('índice 1ª vida usa elo 50, passo 70, bucha 100 com média LE/LD', () => {
+test('limites do índice copiados de LIMITE_GIRO / LIMITE_DESTRUICAO', () => {
+  const ref = JSON.parse(execFileSync(PY, ['-c', 'import sys,json;sys.path.insert(0,sys.argv[1]);import tabelas_itm as t;print(json.dumps([t.LIMITE_GIRO,t.LIMITE_DESTRUICAO]))', ITM_DIR], { encoding: 'utf8' }));
+  for (const [fase, lim] of [[1, ref[0]], [2, ref[1]]]) {
+    for (const [k, v] of Object.entries(lim)) assert.equal(ITM.LIMITES[fase][k.toLowerCase()], v, `fase ${fase} ${k}`);
+  }
+});
+
+test('índice usa o % da MÉDIA das medidas LE/LD, como o agente', () => {
   const T = ITM.TABELAS.CH570;
-  // elo 40% (LE 30, LD 50) -> 80; passo 60% -> 85,7; bucha 90% -> 90  => bucha governa, índice 90
+  // LE no ponto de 30% e LD no ponto de 50%: média das medidas cai no ponto de 40% (tabela CH570)
+  const f0 = { elo_le: T.elo[3], elo_ld: T.elo[5] };
+  const mediaMm = (T.elo[3] + T.elo[5]) / 2;
+  const pctMedia = ITM.pctDesgaste('CH570', 'elo', mediaMm);
+  const [ref] = referencia([['CH570', 'elo', mediaMm]]);
+  assert.ok(Math.abs(pctMedia - ref) < 1e-9);
+  assert.equal(ITM.previa('CH570', f0, 1).indice, Math.round(pctMedia / 50 * 100));
+  // lados em faixas diferentes da tabela: % da média ≠ média dos %
+  const f1 = { bucha_le: T.bucha[2], bucha_ld: T.bucha[6] };
+  const pm = ITM.pctDesgaste('CH570', 'bucha', (T.bucha[2] + T.bucha[6]) / 2);
+  assert.equal(ITM.previa('CH570', f1, 1).componentes[0].pct, pm);
+});
+
+test('índice 1ª vida usa elo 50, passo 70, bucha 100', () => {
+  const T = ITM.TABELAS.CH570;
+  // elo ~40% -> 80; passo 60% -> 85,7; bucha 90% -> 90  => bucha governa, índice 90
   const f = { elo_le: T.elo[3], elo_ld: T.elo[5], passo_le: T.passo[6], passo_ld: T.passo[6], bucha_le: T.bucha[9], bucha_ld: T.bucha[9] };
   const p = ITM.previa('CH570', f, 1);
   assert.equal(p.indice, 90);

@@ -36,11 +36,13 @@ def atualizar(a):
     wb = openpyxl.Workbook()
     ws = wb.active
     ws.title = "Planejamento"
-    ws.append(["Planejamento de rodantes (teste)"])
-    ws.append(["Frota", "Modelo", "Unidade", "Último horímetro", "Última data", "Fase", "Prioridade"])
-    for i, (f, x) in enumerate(sorted(ult.items(), key=lambda t: -(t[1].get("indice_previa") or 0)), 1):
-        ws.append([int(f) if f.isdigit() else f, x["modelo"], x["unidade"], x["horimetro"], x["data"],
-                   "2ª vida" if x.get("girada") == "SIM" else "1ª vida", i])
+    # mesmos cabeçalhos da aba Planejamento do rodantes_agente.py real (horímetro acumulado != painel)
+    ws.append(["frota", "modelo", "unidade", "frente", "fase", "proximo_evento", "horimetro_atual", "horimetro_painel",
+               "h_planejado_painel", "data_ultima_inspecao", "prioridade"])
+    ordem = ["CRÍTICO", "ALTO", "MÉDIO", "BAIXO"]
+    for i, (f, x) in enumerate(sorted(ult.items(), key=lambda t: -(t[1].get("indice_previa") or 0))):
+        ws.append([f, x["modelo"], x["unidade"].upper(), x["frente"], "2ª VIDA (GIRADA)" if x.get("girada") == "SIM" else "1ª VIDA",
+                   "GIRO P&B", x["horimetro"] + 5000, x["horimetro"], x["horimetro"] + 300, x["data"], ordem[min(i, 3)]])
     wb.save(saida / "Base_Rodantes.xlsx")
     print("planejamento ok")
 

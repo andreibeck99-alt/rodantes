@@ -292,7 +292,10 @@ def status(con, ids: list, chaves: list) -> dict:
 
 def exportar(con) -> dict:
     """Formato que o agente lê (leitura.json)."""
-    autorizados = [r["matricula"] for r in con.execute("SELECT matricula FROM inspetores WHERE ativo=1 ORDER BY matricula")]
+    # Todos os inspetores cadastrados (inclusive desativados): o servidor já recusou na chegada quem não
+    # estava autorizado, e o agente descarta as inspeções de quem não está em `autorizados` -- se a lista
+    # tivesse só os ativos, desativar um inspetor apagaria o histórico dele do dashboard.
+    autorizados = [r["matricula"] for r in con.execute("SELECT matricula FROM inspetores ORDER BY matricula")]
     docs = []
     for r in con.execute("SELECT id, autor, status, processado_em, json FROM inspecoes ORDER BY recebido_em, id"):
         d = json.loads(r["json"])

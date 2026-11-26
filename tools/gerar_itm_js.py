@@ -32,6 +32,7 @@ APELIDOS = {
     "motriz": "motriz", "roda_motriz": "motriz",
     "guia": "guia", "roda_guia": "guia",
 }
+COMP_LIMITE = {"ELO": "elo", "PASSO": "passo", "BUCHA": "bucha"}
 
 
 def carregar(origem: Path):
@@ -45,6 +46,9 @@ def carregar(origem: Path):
 
 
 def normalizar_lista(v):
+    # formato do tabelas_itm.py da Clealco: (descricao, instrumento, [11 valores])
+    if isinstance(v, (tuple, list)) and len(v) == 3 and isinstance(v[2], (list, tuple)):
+        v = v[2]
     if isinstance(v, dict):
         chaves = sorted(v, key=lambda k: float(str(k).rstrip("%")))
         v = [v[k] for k in chaves]
@@ -79,11 +83,21 @@ def extrair(mod):
     return saida
 
 
-def gerar_bloco(tabelas, origem_rel, ficticio):
+def extrair_limites(mod):
+    """LIMITE_GIRO / LIMITE_DESTRUICAO do agente -> {1: {...}, 2: {...}} (None se ausentes)."""
+    g, d = getattr(mod, "LIMITE_GIRO", None), getattr(mod, "LIMITE_DESTRUICAO", None)
+    if not isinstance(g, dict) or not isinstance(d, dict):
+        return None
+    conv = lambda x: {COMP_LIMITE[k.upper()]: float(v) for k, v in x.items() if k.upper() in COMP_LIMITE}
+    return {"1": conv(g), "2": conv(d)}
+
+
+def gerar_bloco(tabelas, origem_rel, ficticio, limites=None):
     linhas = [
         "  /* ITM-INICIO */",
         f"  var ITM_FICTICIO = {'true' if ficticio else 'false'};",
         f"  var ITM_ORIGEM = {json.dumps(origem_rel)};",
+        f"  var LIMITES_ITM = {json.dumps(limites)};",
         "  var TABELAS = {",
     ]
     ms = list(tabelas.items())
@@ -109,7 +123,7 @@ def main():
         rel = str(arq.resolve().relative_to(RAIZ))
     except ValueError:
         rel = arq.name
-    bloco = gerar_bloco(tabelas, rel.replace("\\", "/"), a.ficticio)
+    bloco = gerar_bloco(tabelas, rel.replace("\\", "/"), a.ficticio, extrair_limites(mod))
     js = DESTINO.read_text(encoding="utf-8")
     novo, n = re.subn(r"  /\* ITM-INICIO \*/.*?/\* ITM-FIM \*/", lambda _m: bloco, js, flags=re.S)
     if n != 1:

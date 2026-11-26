@@ -12,3 +12,6 @@ logs/
 __pycache__/
 .pytest_cache/
 node_modules/
+
+# base oficial e saídas do agente (dados reais: não versionar)
+base_inspecoes_app.json

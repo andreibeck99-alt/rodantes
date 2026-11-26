@@ -1,7 +1,7 @@
 /* app.js — telas e fluxo do PWA "Inspeção de Rodantes". */
 (function () {
   'use strict';
-  var VERSAO_APP = 'v1.0.0';   // manter igual a VERSAO em sw.js
+  var VERSAO_APP = 'v1.1.0';   // manter igual a VERSAO em sw.js
   var ITM = window.ITM, DB = window.DB, Sync = window.Sync, Auth = window.Auth, V = window.Validacao, Adaptadores = window.Adaptadores;
 
   var $ = function (s, el) { return (el || document).querySelector(s); };
@@ -127,7 +127,9 @@
       var canc = {}; r[1].forEach(function (c) { canc[c.id] = true; });
       var cands = [];
       var f = frotaPor(codigo);
-      if (f && f.ult_data) cands.push({ data: String(f.ult_data).slice(0, 10), horimetro: ITM.numero(f.ult_horimetro), origem: 'cadastro' });
+      // aceita os nomes do cadastro publicado (ult_data/ult_horimetro) e do cadastro_app.json do agente (data/horimetro)
+      var fData = f && (f.ult_data || f.data), fHor = f && (f.ult_horimetro !== undefined && f.ult_horimetro !== null ? f.ult_horimetro : f.horimetro);
+      if (fData) cands.push({ data: String(fData).slice(0, 10), horimetro: ITM.numero(fHor), origem: 'cadastro' });
       r[0].forEach(function (i) {
         if (String(i.data.frota) !== String(codigo) || canc[i.id] || i.estado === 'RECUSADA') return;
         cands.push({ data: i.data.data, horimetro: ITM.numero(i.data.horimetro), origem: 'aparelho' });

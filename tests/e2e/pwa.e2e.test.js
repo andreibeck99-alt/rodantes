@@ -100,9 +100,9 @@ test('lança offline, recarrega offline, volta online e envia sem duplicar', asy
   assert.match(await page.textContent('#info-frota'), /CH570 · Clementina/);
   assert.equal(await page.inputValue('#c-frente'), 'F01', 'frente padrão = frente da frota');
   await page.fill('#c-horimetro', '1000,5');
-  await page.fill('#c-elo_le', '38,0');
-  await page.fill('#c-elo_ld', '38');
-  await page.fill('#c-bucha_le', '43,5');
+  await page.fill('#c-elo_le', '93,9');     // CH570: 40%
+  await page.fill('#c-elo_ld', '93,9');
+  await page.fill('#c-bucha_le', '4,9');     // CH570: 90%
   assert.equal(await page.textContent('[data-selo="elo_le"]'), '40%');
   assert.match(await page.getAttribute('[data-selo="elo_le"]', 'class'), /verde/);
   assert.match(await page.getAttribute('[data-selo="bucha_le"]', 'class'), /amarelo/);   // 90%

@@ -274,7 +274,9 @@ function opStatus(ids, chaves) {
 
 /** Formato que o agente lê (leitura.json). */
 function opExportar() {
-  var autorizados = inspetores().filter(function (i) { return i.ativo; }).map(function (i) { return i.matricula; }).sort();
+  // Todos os cadastrados (inclusive desativados): a recusa de quem não está autorizado acontece na chegada;
+  // o agente descarta inspeções de autor fora de `autorizados`, então desativar não pode apagar o histórico.
+  var autorizados = inspetores().map(function (i) { return i.matricula; }).sort();
   var docs = lerTabela('inspecoes').map(function (r) {
     var d = JSON.parse(r.json);
     d.status = texto(r.status);

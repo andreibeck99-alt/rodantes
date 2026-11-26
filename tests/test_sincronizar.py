@@ -141,12 +141,13 @@ def test_sincronizar_ponta_a_ponta(servidor, tmp_path, monkeypatch, backend):
     # 6. cadastro publicado: fase/prioridade do planejamento, frente preservada, frota fora do plano mantida
     fr = {f["frota"]: f for f in falso.frotas}
     assert fr["9001"]["frente"] == "F1" and fr["9001"]["ult_horimetro"] == 1000.0 and fr["9001"]["ult_data"] == "2026-11-20"
-    assert fr["9002"]["prioridade"] == "1" and fr["9001"]["prioridade"] == "2" and fr["9002"]["fase"] == "1"
+    assert fr["9002"]["prioridade"] == "CRÍTICO" and fr["9001"]["prioridade"] == "ALTO" and fr["9002"]["fase"] == "1"
+    assert fr["9001"]["unidade"] == "CLEMENTINA"
     assert "7777" in fr and "9003" not in fr
     # 7. LEIAME
     leia = (ag / "dash" / "LEIAME_ATUALIZACAO.txt").read_text(encoding="utf-8")
     assert "INSPEÇÕES NOVAS (2)" in leia and "CANCELADAS APLICADAS (1)" in leia and "medida errada" in leia
-    assert "Frota 9002: — -> 1" in leia
+    assert "Frota 9002: — -> CRÍTICO" in leia and "Frota 9001: 2 -> ALTO" in leia
     assert (tmp_path / "logs" / "sync.log").read_text(encoding="utf-8").count("concluído") == 1
 
     # segunda rodada: nada novo, base não encolhe
