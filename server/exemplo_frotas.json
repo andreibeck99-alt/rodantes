@@ -1,0 +1,9 @@
+{
+  "_aviso": "DADOS FICTÍCIOS de exemplo. Substitua pelo cadastro real (o sincronizar.py publica a partir do Planejamento).",
+  "frotas": [
+    {"frota": "9001", "modelo": "CH570", "unidade": "Clementina", "frente": "F01", "ult_horimetro": 900.0, "ult_data": "2026-11-01", "fase": "1", "prioridade": "3"},
+    {"frota": "9002", "modelo": "CH570", "unidade": "Clementina", "frente": "F02", "ult_horimetro": 2450.5, "ult_data": "2026-11-10", "fase": "2", "prioridade": "1"},
+    {"frota": "9501", "modelo": "CH950", "unidade": "Queiroz", "frente": "F11", "ult_horimetro": 1200.0, "ult_data": "2026-11-05", "fase": "1", "prioridade": "2"},
+    {"frota": "9502", "modelo": "CH950", "unidade": "Queiroz", "frente": "F12", "ult_horimetro": null, "ult_data": null, "fase": "1", "prioridade": null}
+  ]
+}

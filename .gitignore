@@ -1,0 +1,14 @@
+# segredos e dados locais
+config.ini
+*.token
+token_*.txt
+server/api/*.db
+server/api/*.db-*
+# saídas do agente
+leitura.json
+saida/
+dash/
+logs/
+__pycache__/
+.pytest_cache/
+node_modules/

@@ -1,0 +1,17 @@
+{
+  "name": "rodantes-pwa",
+  "version": "1.0.0",
+  "private": true,
+  "description": "PWA offline-first para inspeção de material rodante ITM – Clealco",
+  "scripts": {
+    "test": "node --test tests/unit/*.test.js",
+    "test:e2e": "node --test --test-concurrency=1 tests/e2e/pwa.e2e.test.js",
+    "test:py": "python -m pytest -q tests",
+    "itm": "python tools/gerar_itm_js.py",
+    "icones": "python tools/gerar_icones.py",
+    "servir": "python -m http.server 8080 --directory app"
+  },
+  "devDependencies": {
+    "playwright": "1.63.0"
+  }
+}

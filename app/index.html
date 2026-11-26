@@ -1,0 +1,186 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Inspeção de Rodantes</title>
+  <meta name="description" content="Lançamento offline das inspeções do material rodante ITM das colhedoras CH570 e CH950 – Clealco.">
+  <meta name="theme-color" content="#FFC000">
+  <meta name="color-scheme" content="light dark">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Rodantes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="topo">
+    <div class="marca" aria-hidden="true">R</div>
+    <div class="titulo">
+      <strong>Inspeção de Rodantes</strong>
+      <span id="usuario-topo"></span>
+    </div>
+    <button id="btn-tema" class="btn-icone" type="button" aria-label="Trocar tema claro/escuro" title="Tema">◐</button>
+  </header>
+
+  <div id="faixa" class="faixa" role="status" aria-live="polite">
+    <span id="faixa-rede" class="chip">…</span>
+    <span id="faixa-fila" class="chip">Fila: 0</span>
+    <span id="faixa-envio">Último envio: —</span>
+    <span id="faixa-cadastro">Cadastro: —</span>
+  </div>
+  <div id="aviso-itm" class="alerta erro" hidden>
+    ATENÇÃO: tabelas ITM de EXEMPLO. O % de desgaste não é real. Rode <code>tools/gerar_itm_js.py</code> com o <code>tabelas_itm.py</code> oficial.
+  </div>
+  <div id="aviso-erro-sync" class="alerta" hidden></div>
+
+  <main id="conteudo">
+    <!-- Configuração inicial (primeiro uso, sem cadastro) -->
+    <section id="tela-setup" class="tela" hidden>
+      <h1>Configuração inicial</h1>
+      <p>Este aparelho ainda não tem a lista de inspetores. Informe o servidor (dados com o responsável) e baixe o cadastro. Depois disso o login funciona sem internet.</p>
+      <form id="form-setup" class="cartao" autocomplete="off">
+        <label>Tipo de servidor
+          <select name="backend">
+            <option value="apps_script">Google Apps Script (Planilha)</option>
+            <option value="api">API interna (Python)</option>
+          </select>
+        </label>
+        <label>Endereço (URL) do servidor
+          <input name="endpoint" type="url" inputmode="url" required placeholder="https://…">
+        </label>
+        <label>Token do aparelho
+          <input name="token" type="password" required autocomplete="off">
+        </label>
+        <button class="btn primario grande" type="submit">Baixar cadastro</button>
+        <p class="msg" id="msg-setup" role="alert"></p>
+      </form>
+    </section>
+
+    <!-- Login -->
+    <section id="tela-login" class="tela" hidden>
+      <h1>Entrar</h1>
+      <form id="form-login" class="cartao" autocomplete="off">
+        <label>Matrícula
+          <input name="matricula" id="login-matricula" inputmode="numeric" autocomplete="username" required>
+        </label>
+        <label>PIN (4 a 6 dígitos)
+          <input name="pin" id="login-pin" type="password" inputmode="numeric" pattern="\d{4,6}" maxlength="6" autocomplete="current-password" required>
+        </label>
+        <button class="btn primario grande" type="submit">Entrar</button>
+        <p class="msg erro" id="msg-login" role="alert"></p>
+      </form>
+      <p class="dica">Sem cadastro neste aparelho? <button type="button" class="link" id="btn-ir-setup">Configurar servidor</button></p>
+    </section>
+
+    <!-- Início -->
+    <section id="tela-inicio" class="tela" hidden>
+      <div class="grade-botoes">
+        <button class="btn primario enorme" data-ir="ficha" type="button">＋ Nova inspeção</button>
+        <button class="btn enorme" data-ir="lista" type="button" id="btn-lista">Minhas inspeções</button>
+        <button class="btn enorme" data-ir="admin" type="button" id="btn-admin" hidden>Administração</button>
+        <button class="btn enorme" id="btn-sync" type="button">⟳ Enviar agora</button>
+        <button class="btn" id="btn-exportar" type="button">Exportar fila (arquivo)</button>
+        <button class="btn" id="btn-instalar" type="button" hidden>Instalar app</button>
+        <button class="btn secundario" id="btn-sair" type="button">Sair</button>
+      </div>
+      <div id="dica-ios" class="cartao dica" hidden>
+        <strong>Instalar no iPhone:</strong> toque em <b>Compartilhar</b> (□↑) e depois em <b>Adicionar à Tela de Início</b>.
+      </div>
+      <p class="rodape" id="versao"></p>
+    </section>
+
+    <!-- Ficha -->
+    <section id="tela-ficha" class="tela" hidden>
+      <div class="barra-voltar"><button class="btn secundario" data-ir="inicio" type="button">← Voltar</button><h1>Nova inspeção</h1></div>
+      <form id="form-ficha" novalidate autocomplete="off"></form>
+    </section>
+
+    <!-- Lista -->
+    <section id="tela-lista" class="tela" hidden>
+      <div class="barra-voltar"><button class="btn secundario" data-ir="inicio" type="button">← Voltar</button><h1 id="titulo-lista">Minhas inspeções</h1></div>
+      <div class="filtros" id="filtros-lista" hidden>
+        <button class="btn pequeno ativo" data-filtro="todas" type="button">Todas</button>
+        <button class="btn pequeno" data-filtro="minhas" type="button">Minhas</button>
+        <button class="btn pequeno" id="btn-baixar-todas" type="button">Baixar do servidor</button>
+      </div>
+      <div id="lista"></div>
+    </section>
+
+    <!-- Admin -->
+    <section id="tela-admin" class="tela" hidden>
+      <div class="barra-voltar"><button class="btn secundario" data-ir="inicio" type="button">← Voltar</button><h1>Administração</h1></div>
+      <nav class="abas" role="tablist">
+        <button class="aba ativa" data-aba="inspetores" type="button" role="tab">Inspetores</button>
+        <button class="aba" data-aba="inspecoes" type="button" role="tab">Inspeções</button>
+        <button class="aba" data-aba="config" type="button" role="tab">Configuração</button>
+      </nav>
+      <div id="aba-inspetores" class="aba-conteudo">
+        <form id="form-inspetor" class="cartao" autocomplete="off">
+          <h2 id="titulo-form-inspetor">Cadastrar inspetor</h2>
+          <label>Matrícula <input name="matricula" inputmode="numeric" required></label>
+          <label>Nome <input name="nome" required></label>
+          <label>Perfil
+            <select name="perfil"><option value="INSPETOR">INSPETOR</option><option value="ADMIN">ADMIN (responsável)</option></select>
+          </label>
+          <label>PIN (4 a 6 dígitos) <input name="pin" type="password" inputmode="numeric" maxlength="6" autocomplete="new-password"></label>
+          <div class="linha-botoes">
+            <button class="btn primario" type="submit">Salvar inspetor</button>
+            <button class="btn secundario" type="reset" id="btn-limpar-inspetor">Limpar</button>
+          </div>
+          <p class="msg" id="msg-inspetor" role="alert"></p>
+        </form>
+        <div id="lista-inspetores"></div>
+      </div>
+      <div id="aba-inspecoes" class="aba-conteudo" hidden>
+        <div class="cartao">
+          <button class="btn grande" data-ir="lista-todas" type="button">Ver todas as inspeções</button>
+          <label class="btn grande arquivo">Importar arquivo de fila (JSON)
+            <input type="file" id="arquivo-importar" accept="application/json,.json">
+          </label>
+          <p class="msg" id="msg-importar" role="alert"></p>
+        </div>
+      </div>
+      <div id="aba-config" class="aba-conteudo" hidden>
+        <form id="form-config" class="cartao" autocomplete="off">
+          <label>Tipo de servidor
+            <select name="backend">
+              <option value="apps_script">Google Apps Script (Planilha)</option>
+              <option value="api">API interna (Python)</option>
+            </select>
+          </label>
+          <label>Endereço (URL) <input name="endpoint" type="url" inputmode="url" required></label>
+          <label>Token do aparelho <input name="token" type="password" autocomplete="off" placeholder="(manter o atual)"></label>
+          <label>Nome do aparelho <input name="aparelho"></label>
+          <div class="linha-botoes">
+            <button class="btn primario" type="submit">Salvar</button>
+            <button class="btn" type="button" id="btn-testar">Testar conexão</button>
+          </div>
+          <p class="msg" id="msg-config" role="alert"></p>
+        </form>
+      </div>
+    </section>
+  </main>
+
+  <dialog id="modal">
+    <form method="dialog" id="modal-form">
+      <h2 id="modal-titulo"></h2>
+      <div id="modal-corpo"></div>
+      <div class="linha-botoes" id="modal-botoes"></div>
+    </form>
+  </dialog>
+
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+
+  <script src="itm.js"></script>
+  <script src="validacao.js"></script>
+  <script src="db.js"></script>
+  <script src="adaptadores.js"></script>
+  <script src="sync.js"></script>
+  <script src="auth.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
