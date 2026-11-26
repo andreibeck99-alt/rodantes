@@ -93,7 +93,10 @@ function comTrava(fn) {
 /* ------------------------------------------------------------ planilha */
 function planilha() {
   var id = PropertiesService.getScriptProperties().getProperty('PLANILHA_ID');
-  return id ? SpreadsheetApp.openById(id) : SpreadsheetApp.getActiveSpreadsheet();
+  var ss = id ? SpreadsheetApp.openById(id) : SpreadsheetApp.getActiveSpreadsheet();
+  if (!ss) throw ErroApi('Este script não está ligado a uma planilha. Crie-o pela planilha (Extensões → Apps Script) ' +
+    'ou informe o ID da planilha na propriedade PLANILHA_ID.');
+  return ss;
 }
 
 function aba(nome) {
