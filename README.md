@@ -8,6 +8,19 @@ Aplicativo web instalável para lançar no campo, **sem sinal**, as inspeções 
    fila de envio                         ou API Python (SQLite)
 ```
 
+## Custo zero (configuração recomendada)
+
+| Parte | Serviço gratuito | Limite que importa |
+|---|---|---|
+| Código | GitHub, repositório **privado** | — |
+| App (PWA) | **Cloudflare Pages** (ou Netlify) ligado ao repositório privado | Cloudflare: banda ilimitada, 500 publicações/mês. Netlify: 100 GB/mês. |
+| Servidor central | **Google Planilha + Apps Script** com uma conta Google | Conta comum: 30 execuções simultâneas, 6 min por execução, 10 milhões de células por planilha (décadas de inspeções). |
+| Agente e sincronização | O PC que já tem o laudo: Python + Agendador de Tarefas do Windows | — |
+
+A API Python (opção 2 da seção 3) também é gratuita, mas exige um servidor ligado com HTTPS; para custo e trabalho zero, use o Apps Script. O GitHub Pages só é gratuito com repositório **público**; como o repositório tem o agente da Clealco, prefira Cloudflare Pages ou Netlify, que publicam a partir de repositório privado sem custo. O app publicado não contém dados nem segredos: as inspeções ficam no celular e na planilha.
+
+Use uma conta Google **da empresa ou criada só para isso** (ex.: `rodantes.clealco@gmail.com`), não a pessoal de alguém, para a planilha não depender de uma pessoa.
+
 > O `app/itm.js` já traz as **tabelas ITM oficiais** de `tabelas_itm.py` (CH570/CH670 jul/2014 e CH950 Rev.1 2020) e os limites `LIMITE_GIRO`/`LIMITE_DESTRUICAO`. Se o `tabelas_itm.py` mudar, gere de novo (seção 2).
 
 ---
@@ -103,8 +116,9 @@ No aparelho: *Tipo de servidor = API interna (Python)*, URL base (ex. `https://s
 
 Publique o conteúdo de `app/` em qualquer servidor **HTTPS** estático (service worker exige HTTPS; `localhost` também serve para teste).
 
-- **GitHub Pages:** suba `app/` em um repositório (ou pasta `docs/`) e ative Pages.
-- **Netlify:** arraste a pasta `app/` no painel, ou `netlify deploy --dir app --prod`.
+- **Cloudflare Pages (gratuito, recomendado):** em dash.cloudflare.com → *Workers & Pages* → *Create* → *Pages* → *Connect to Git*, escolha o repositório `rodantes`, *Framework preset* = None, *Build command* vazio, *Build output directory* = `app`. Cada `git push` na `main` publica sozinho. O endereço fica `https://<nome>.pages.dev`. O arquivo `app/_headers` já impede o cache do `sw.js`.
+- **Netlify (gratuito):** *Add new site* → *Import from Git* → repositório `rodantes`; o `netlify.toml` já diz para publicar `app/` sem build.
+- **GitHub Pages:** gratuito só com repositório público (suba `app/` num repositório separado, público, se quiser usar).
 - **IIS interno:** copie `app/` para um site com certificado; adicione o tipo MIME `.webmanifest` → `application/manifest+json`. Não cacheie `sw.js` (cabeçalho `Cache-Control: no-cache` para esse arquivo).
 - **Teste local:** `npm run servir` e abra `http://localhost:8080`.
 

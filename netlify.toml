@@ -1,0 +1,4 @@
+# Netlify (plano gratuito): publica só a pasta app/, sem build.
+[build]
+  publish = "app"
+  command = ""

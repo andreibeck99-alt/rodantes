@@ -1,0 +1,10 @@
+# Cabeçalhos para Cloudflare Pages e Netlify (planos gratuitos).
+# sw.js nunca em cache do navegador/CDN: é assim que os celulares descobrem uma versão nova.
+/sw.js
+  Cache-Control: no-cache
+/manifest.webmanifest
+  Content-Type: application/manifest+json
+  Cache-Control: no-cache
+/*
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: no-referrer
