@@ -1,7 +1,7 @@
 /* app.js — telas e fluxo do PWA "Inspeção de Rodantes". */
 (function () {
   'use strict';
-  var VERSAO_APP = 'v1.1.0';   // manter igual a VERSAO em sw.js
+  var VERSAO_APP = 'v1.1.1';   // manter igual a VERSAO em sw.js
   var ITM = window.ITM, DB = window.DB, Sync = window.Sync, Auth = window.Auth, V = window.Validacao, Adaptadores = window.Adaptadores;
 
   var $ = function (s, el) { return (el || document).querySelector(s); };

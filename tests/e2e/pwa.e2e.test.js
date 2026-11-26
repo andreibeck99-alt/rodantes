@@ -42,7 +42,8 @@ test.before(async () => {
   execFileSync(PY, [app, 'criar-admin', '--matricula', '101', '--nome', 'Inspetor Teste', '--perfil', 'INSPETOR', '--pin', PIN_INSP], { env });
   execFileSync(PY, [app, 'importar-frotas', path.join(RAIZ, 'server', 'exemplo_frotas.json')], { env });
   procs.push(spawn(PY, [app, 'servir', '--port', String(PORTA_API)], { env, stdio: 'ignore' }));
-  procs.push(spawn(PY, ['-m', 'http.server', String(PORTA_APP), '--bind', '127.0.0.1', '--directory', path.join(RAIZ, 'app')], { stdio: 'ignore' }));
+  // servidor que imita o Cloudflare Pages (redireciona index.html -> /), onde o app é publicado
+  procs.push(spawn(process.execPath, [path.join(__dirname, 'servidor_cloudflare.js'), path.join(RAIZ, 'app'), String(PORTA_APP)], { stdio: 'ignore' }));
   await Promise.all([esperarUrl(API + '/api/saude'), esperarUrl(APP)]);
   browser = await chromium.launch();
 });

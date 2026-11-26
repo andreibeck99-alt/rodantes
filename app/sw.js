@@ -1,6 +1,6 @@
 /* sw.js — precache do app (cache-first), limpeza de caches antigos e Background Sync. */
 'use strict';
-var VERSAO = 'v1.1.0';
+var VERSAO = 'v1.1.1';
 var CACHE = 'rodantes-' + VERSAO;
 var ARQUIVOS = [
   './',
@@ -22,9 +22,27 @@ var ARQUIVOS = [
 
 importScripts('db.js', 'adaptadores.js', 'sync.js');
 
+/*
+ * Hospedagens como o Cloudflare Pages redirecionam index.html -> / ("URLs bonitas").
+ * O navegador RECUSA abrir uma página a partir de uma resposta redirecionada vinda do service
+ * worker (ERR_FAILED no app instalado). Por isso toda resposta guardada é "limpa": copiamos o
+ * corpo e os cabeçalhos para uma Response nova, sem a marca de redirecionamento.
+ */
+function limpar(resp) {
+  if (!resp || !resp.redirected) return Promise.resolve(resp);
+  return resp.blob().then(function (corpo) {
+    return new Response(corpo, { status: resp.status, statusText: resp.statusText, headers: resp.headers });
+  });
+}
+
 self.addEventListener('install', function (e) {
   e.waitUntil(caches.open(CACHE).then(function (c) {
-    return c.addAll(ARQUIVOS.map(function (u) { return new Request(u, { cache: 'reload' }); }));
+    return Promise.all(ARQUIVOS.map(function (u) {
+      return fetch(new Request(u, { cache: 'reload' })).then(function (r) {
+        if (!r.ok) throw new Error('precache falhou: ' + u + ' HTTP ' + r.status);
+        return limpar(r).then(function (limpa) { return c.put(u, limpa); });
+      });
+    }));
   }).then(function () { return self.skipWaiting(); }));
 });
 
@@ -41,11 +59,16 @@ self.addEventListener('fetch', function (e) {
   var url = new URL(req.url);
   if (url.origin !== self.location.origin) return;           // backend: sempre rede
   if (req.mode === 'navigate') {
-    e.respondWith(caches.match('index.html', { cacheName: CACHE }).then(function (r) { return r || fetch(req); }));
+    // a página do app é sempre a mesma (rotas por #), servida do cache e sem redirecionamento
+    e.respondWith(caches.open(CACHE).then(function (c) {
+      return c.match('./').then(function (r) { return r || c.match('index.html'); });
+    }).then(function (r) {
+      return r ? limpar(r) : fetch(req).then(limpar);
+    }));
     return;
   }
   e.respondWith(caches.match(req, { cacheName: CACHE, ignoreSearch: true }).then(function (r) {
-    return r || fetch(req);
+    return r ? limpar(r) : fetch(req);
   }));
 });
 
