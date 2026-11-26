@@ -6,7 +6,7 @@ endpoint = https://script.google.com/macros/s/SEU_ID_DE_IMPLANTACAO/exec
 ; o token do agente vem desta variável de ambiente...
 token_env = RODANTES_TOKEN_AGENTE
 ; ...ou deste arquivo (fora de pastas compartilhadas)
-; token_arquivo = C:\rodantes\segredos\token_agente.txt
+; token_arquivo = C:\rodantes\token_agente.txt
 
 [agente]
 ; pasta onde estão rodantes_agente.py, exportar_dashboard.py e base_inspecoes_app.json

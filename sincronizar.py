@@ -325,7 +325,7 @@ def carregar_config(args) -> dict:
     }
     tk = os.environ.get(c["token_env"] or "", "")
     if not tk and c["token_arquivo"] and c["token_arquivo"].exists():
-        tk = c["token_arquivo"].read_text(encoding="utf-8").strip()
+        tk = c["token_arquivo"].read_text(encoding="utf-8-sig").strip()   # utf-8-sig: aceita o BOM do Bloco de Notas
     c["token"] = tk
     for k in ("laudo", "entradas"):
         if not c[k]:

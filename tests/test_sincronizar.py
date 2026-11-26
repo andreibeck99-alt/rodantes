@@ -190,3 +190,15 @@ def test_planejamento_cabecalhos_variados(tmp_path):
     r = sincronizar.ler_planejamento(tmp_path / "b.xlsx", "Planejamento", {})
     assert r == [{"frota": "1234", "modelo": None, "unidade": "Queiroz", "frente": None, "ult_horimetro": 1234.5,
                   "ult_data": "2026-11-05", "fase": "2", "prioridade": "3"}]
+
+
+def test_token_em_arquivo_do_bloco_de_notas(tmp_path, monkeypatch):
+    """Token salvo pelo Bloco de Notas (com BOM e quebra de linha) é lido limpo."""
+    monkeypatch.delenv("RODANTES_TOKEN_AGENTE", raising=False)
+    (tmp_path / "token_agente.txt").write_bytes("﻿abc123token\r\n".encode("utf-8"))
+    (tmp_path / "config.ini").write_text(
+        "[backend]\ntipo = apps_script\nendpoint = https://x/exec\ntoken_env = RODANTES_TOKEN_AGENTE\n"
+        f"token_arquivo = {tmp_path / 'token_agente.txt'}\n[entradas]\nlaudo = L.xlsm\nentradas = E\n", encoding="utf-8")
+    a = sincronizar.argparse.Namespace(config=str(tmp_path / "config.ini"), **{k: None for k in (
+        "agente_dir", "python", "base", "leitura", "laudo", "entradas", "saida", "dash", "log", "backend", "endpoint")}, seco=False)
+    assert sincronizar.carregar_config(a)["token"] == "abc123token"
