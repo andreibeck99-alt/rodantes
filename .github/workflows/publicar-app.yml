@@ -3,7 +3,7 @@
 # Precisa de dois segredos no repositório (Settings → Secrets and variables → Actions):
 #   CLOUDFLARE_API_TOKEN   token com permissão "Cloudflare Pages: Edit"
 #   CLOUDFLARE_ACCOUNT_ID  ID da conta Cloudflare
-# Nome do projeto no Cloudflare: variável CF_PAGES_PROJETO (padrão: rodantes-app).
+# Nome do projeto no Cloudflare: variável CF_PAGES_PROJETO (padrão: rodantes).
 name: Publicar app no Cloudflare Pages
 
 on:
@@ -44,4 +44,4 @@ jobs:
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          command: pages deploy app --project-name=${{ vars.CF_PAGES_PROJETO || 'rodantes-app' }} --branch=main
+          command: pages deploy app --project-name=${{ vars.CF_PAGES_PROJETO || 'rodantes' }} --branch=main
