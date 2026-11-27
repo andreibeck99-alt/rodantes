@@ -169,27 +169,12 @@
     };
   }
 
-  /** Medida (mm) que corresponde a `pct` de desgaste na tabela (inverso de pctDesgaste, 0 a 100%). */
-  function medidaNoPct(modelo, componente, pct) {
-    var tab = tabela(modelo, componente);
-    if (!tab || pct === null || pct === undefined) return null;
-    pct = Math.max(0, Math.min(100, pct));
-    var i = Math.min(Math.floor(pct / 10), 9);
-    return tab[i] + (tab[i + 1] - tab[i]) * (pct - i * 10) / 10;
-  }
-
-  /**
-   * Referências ITM para mostrar na ficha: medida de novo, do limite de giro (1ª vida:
-   * elo 50%, passo 70%; bucha 100%) e de 100%. null se o modelo não tem tabela do componente.
-   */
-  function referencias(modelo, componente, fase) {
+  /** Menor e maior medida da tabela ITM (pontos de 0% e 100%) — o que a ficha mostra embaixo de cada campo. */
+  function faixaTabela(modelo, componente) {
     var tab = tabela(modelo, componente);
     if (!tab) return null;
-    fase = fase === 2 || fase === '2' ? 2 : 1;
-    var lim = LIMITES[fase] && LIMITES[fase][componente];
-    var r = { novo: tab[0], troca: tab[tab.length - 1], crescente: tab[tab.length - 1] > tab[0], giro: null, pctGiro: null };
-    if (fase === 1 && lim !== undefined && lim < 100) { r.pctGiro = lim; r.giro = medidaNoPct(modelo, componente, lim); }
-    return r;
+    var a = tab[0], b = tab[tab.length - 1];
+    return { min: Math.min(a, b), max: Math.max(a, b) };
   }
 
   function rotuloCampo(campo) {
@@ -204,7 +189,7 @@
     NOMES: NOMES, CAMPOS: CAMPOS, PCT_MAX: PCT_MAX,
     numero: numero, componenteDoCampo: componenteDoCampo, temTabela: temTabela,
     pctDesgaste: pctDesgaste, faixaEsperada: faixaEsperada, foraDaFaixa: foraDaFaixa,
-    corSelo: corSelo, previa: previa, rotuloCampo: rotuloCampo, medidaNoPct: medidaNoPct, referencias: referencias
+    corSelo: corSelo, previa: previa, rotuloCampo: rotuloCampo, faixaTabela: faixaTabela
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   raiz.ITM = api;
