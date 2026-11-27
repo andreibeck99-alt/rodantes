@@ -144,3 +144,20 @@ test('faixa esperada: novo − 50% da faixa até limite + 100% da faixa', () => 
   assert.ok(ITM.foraDaFaixa('CH570', 'passo', p[0] - fp * 0.6));
   assert.ok(!ITM.foraDaFaixa('CH570', 'passo', p[10] + fp * 0.9));
 });
+
+test('referências da ficha: novo, giro e 100% saem da tabela oficial', () => {
+  for (const m of Object.keys(ITM.TABELAS)) for (const [c, t] of Object.entries(ITM.TABELAS[m])) {
+    for (let i = 0; i <= 10; i++) assert.ok(Math.abs(ITM.medidaNoPct(m, c, i * 10) - t[i]) < 1e-9, `${m}/${c}/${i}`);
+    const p = ITM.medidaNoPct(m, c, 37);          // inverso do pctDesgaste
+    assert.ok(Math.abs(ITM.pctDesgaste(m, c, p) - 37) < 1e-9, `${m}/${c} inverso`);
+  }
+  const T = ITM.TABELAS.CH570;
+  const e1 = ITM.referencias('CH570', 'elo', 1);
+  assert.equal(e1.novo, T.elo[0]); assert.equal(e1.troca, T.elo[10]);
+  assert.equal(e1.pctGiro, ITM.LIMITES[1].elo); assert.ok(Math.abs(e1.giro - T.elo[5]) < 1e-9);   // 50% = ponto da tabela
+  assert.equal(ITM.referencias('CH570', 'passo', 1).pctGiro, ITM.LIMITES[1].passo);
+  assert.equal(ITM.referencias('CH570', 'bucha', 1).giro, null);                                  // bucha: limite 100% = troca
+  assert.equal(ITM.referencias('CH570', 'elo', 2).giro, null);                                    // 2ª vida: só troca
+  assert.equal(ITM.referencias('CH950', 'passo', 1), null);                                       // CH950 sem tabela de passo
+  assert.equal(ITM.referencias('CH950', 'guia', 1).crescente, true);                              // roda guia: profundidade
+});

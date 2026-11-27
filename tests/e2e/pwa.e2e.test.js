@@ -100,6 +100,13 @@ test('lança offline, recarrega offline, volta online e envia sem duplicar', asy
   await page.selectOption('#c-frota', '9001');
   assert.match(await page.textContent('#info-frota'), /CH570 · Clementina/);
   assert.equal(await page.inputValue('#c-frente'), 'F01', 'frente padrão = frente da frota');
+  // referências ITM da tabela oficial em cada linha e tabela completa do modelo
+  assert.equal(await page.textContent('[data-ref="elo"]'), 'ITM CH570: novo 98,0 · giro (50%) 92,8 · máx. (100%) 86,5 mm');
+  assert.match(await page.textContent('[data-ref="rol_inf"]'), /novo 200,0 · limite \(100%\) 176,0 mm/);
+  assert.match(await page.textContent('#tabela-itm-titulo'), /Tabela ITM do CH570/);
+  await page.check('input[name="girada"][value="SIM"]', { force: true });
+  assert.equal(await page.textContent('[data-ref="elo"]'), 'ITM CH570: novo 98,0 · troca (100%) 86,5 mm');
+  await page.check('input[name="girada"][value="NÃO"]', { force: true });
   await page.fill('#c-horimetro', '1000,5');
   await page.fill('#c-elo_le', '93,9');     // CH570: 40%
   await page.fill('#c-elo_ld', '93,9');

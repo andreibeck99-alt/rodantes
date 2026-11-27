@@ -149,6 +149,16 @@ legend { font-weight: 900; font-size: 1.1rem; padding: 0 6px; }
 .previa small.detalhe { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .previa #btn-salvar { flex: none; min-width: 112px; min-height: 64px; font-size: 1.2rem; }
 
+/* Referências ITM na ficha */
+.grade-medidas .ref { grid-column: 1 / -1; font-size: .82rem; line-height: 1.3; color: var(--texto-2); margin: -2px 0 6px; }
+.tabela-itm { border: 2px solid var(--borda); border-radius: var(--raio); background: var(--superficie); margin: 0 0 14px; padding: 0 12px; }
+.tabela-itm summary { min-height: 48px; display: flex; align-items: center; font-weight: 900; cursor: pointer; }
+.rolagem { overflow-x: auto; -webkit-overflow-scrolling: touch; margin-bottom: 8px; }
+table.itm { border-collapse: collapse; font-size: .85rem; white-space: nowrap; }
+table.itm th, table.itm td { border: 1px solid var(--borda); padding: 4px 6px; text-align: right; }
+table.itm thead th { background: var(--cinza); color: #fff; }
+table.itm tbody th { text-align: left; background: var(--campo); position: sticky; left: 0; }
+
 /* Lista */
 .item { border: 2px solid var(--borda); border-radius: var(--raio); padding: 12px; margin-bottom: 10px; background: var(--superficie); }
 .item.cancelada { opacity: .85; border-style: dashed; }
@@ -182,3 +192,6 @@ dialog li { margin-bottom: 6px; }
 @media (min-width: 640px) {
   .grade-botoes { grid-template-columns: 1fr 1fr; }
 }
+.tabela-itm summary::before { content: "▸"; margin-right: 8px; }
+.tabela-itm[open] summary::before { content: "▾"; }
+.tabela-itm summary::-webkit-details-marker { display: none; }

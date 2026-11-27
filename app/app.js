@@ -1,7 +1,7 @@
 /* app.js — telas e fluxo do PWA "Inspeção de Rodantes". */
 (function () {
   'use strict';
-  var VERSAO_APP = 'v1.1.2';   // manter igual a VERSAO em sw.js
+  var VERSAO_APP = 'v1.1.3';   // manter igual a VERSAO em sw.js
   var ITM = window.ITM, DB = window.DB, Sync = window.Sync, Auth = window.Auth, V = window.Validacao, Adaptadores = window.Adaptadores;
 
   var $ = function (s, el) { return (el || document).querySelector(s); };
@@ -229,7 +229,40 @@
       ' (mm)"><span class="selo" data-selo="' + nome + '" aria-live="polite"></span></div>';
   }
   function linhaMedida(rotulo, base) {
-    return '<span class="rot">' + rotulo + '</span>' + campoMedida(base + '_le', rotulo + ' LE') + campoMedida(base + '_ld', rotulo + ' LD');
+    return '<span class="rot">' + rotulo + '</span>' + campoMedida(base + '_le', rotulo + ' LE') + campoMedida(base + '_ld', rotulo + ' LD') +
+      '<span class="ref" data-ref="' + base + '"></span>';
+  }
+
+  /* ---------- referências da tabela ITM na ficha ---------- */
+  function mm(n) { return Number(n).toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 }); }
+
+  function textoReferencia(modelo, comp, fase) {
+    var r = ITM.referencias(modelo, comp, fase);
+    if (!r) return '';
+    var partes = ['novo ' + mm(r.novo)];
+    if (r.giro !== null) partes.push('giro (' + r.pctGiro + '%) ' + mm(r.giro));
+    partes.push((['elo', 'bucha', 'passo'].indexOf(comp) >= 0 ? (fase === 2 ? 'troca' : 'máx.') : 'limite') + ' (100%) ' + mm(r.troca));
+    return 'ITM ' + modelo + ': ' + partes.join(' · ') + ' mm' + (r.crescente ? ' (aumenta com o desgaste)' : '');
+  }
+
+  function atualizarReferencias(modelo, fase) {
+    $$('#form-ficha [data-ref]').forEach(function (el) {
+      el.textContent = modelo ? textoReferencia(modelo, el.getAttribute('data-ref'), fase) : '';
+      el.hidden = !el.textContent;
+    });
+    var caixa = $('#tabela-itm-corpo'), det = $('#tabela-itm');
+    if (!caixa) return;
+    det.hidden = !modelo;
+    if (!modelo) { caixa.innerHTML = ''; return; }
+    $('#tabela-itm-titulo').textContent = 'Tabela ITM do ' + modelo + ' (mm)';
+    var nomes = { elo: 'Elo', bucha: 'Bucha', passo: 'Passo', rol_inf: 'Rolete inf.', rol_sup: 'Rolete sup.', motriz: 'Roda motriz', guia: 'Roda guia' };
+    var pcts = []; for (var p = 0; p <= 100; p += 10) pcts.push(p);
+    caixa.innerHTML = '<table class="itm"><thead><tr><th>%</th>' + pcts.map(function (x) { return '<th>' + x + '</th>'; }).join('') + '</tr></thead><tbody>' +
+      Object.keys(nomes).filter(function (c) { return ITM.temTabela(modelo, c); }).map(function (c) {
+        return '<tr><th>' + nomes[c] + '</th>' + ITM.TABELAS[modelo][c].map(function (v) { return '<td>' + mm(v) + '</td>'; }).join('') + '</tr>';
+      }).join('') + '</tbody></table>' +
+      '<p class="dica">Giro (1ª vida): elo ' + ITM.LIMITES[1].elo + '%, passo ' + ITM.LIMITES[1].passo + '%, bucha até ' + ITM.LIMITES[1].bucha + '%. ' +
+      '2ª vida (girada): troca a 100%.' + (ITM.temTabela(modelo, 'passo') ? '' : ' O ' + modelo + ' não tem tabela de passo.') + '</p>';
   }
 
   function montarFicha() {
@@ -261,12 +294,14 @@
           '<label><input type="radio" name="girada" value="SIM"><span>SIM</span></label>' +
         '</div></div>' +
       '</fieldset>' +
+      '<details class="tabela-itm" id="tabela-itm" hidden><summary id="tabela-itm-titulo">Tabela ITM (mm)</summary>' +
+        '<div class="rolagem" id="tabela-itm-corpo"></div></details>' +
       '<fieldset><legend>Corrente (mm)</legend><div class="grade-medidas">' +
         '<span></span><span class="cab">LE</span><span class="cab">LD</span>' +
         linhaMedida('Elo', 'elo') + linhaMedida('Bucha', 'bucha') + linhaMedida('Passo', 'passo') +
       '</div><p class="dica" id="dica-passo" hidden>CH950 não tem tabela ITM de passo.</p></fieldset>' +
       '<fieldset><legend>Roletes inferiores (mm)</legend><div class="grade-medidas">' +
-        '<span></span><span class="cab">LE</span><span class="cab">LD</span>' + roletes +
+        '<span></span><span class="cab">LE</span><span class="cab">LD</span><span class="ref" data-ref="rol_inf"></span>' + roletes +
       '</div></fieldset>' +
       '<fieldset><legend>Outros (mm)</legend><div class="grade-medidas">' +
         '<span></span><span class="cab">LE</span><span class="cab">LD</span>' +
@@ -339,6 +374,7 @@
       });
     }
     ITM.CAMPOS.forEach(function (c) { atualizarSelo(c, modelo); });
+    atualizarReferencias(modelo, faseFicha(valoresFicha()));
     atualizarPrevia();
   }
 
@@ -357,7 +393,12 @@
         if (n === 'horimetro') e.target.classList.toggle('invalido', e.target.value.trim() !== '' && ITM.numero(e.target.value) === null);
         atualizarPrevia();
       });
-      f.addEventListener('change', function (e) { if (e.target.name === 'girada') atualizarPrevia(); });
+      f.addEventListener('change', function (e) {
+        if (e.target.name !== 'girada') return;
+        var fr = frotaPor(f.elements.frota.value);
+        atualizarReferencias(fr && fr.modelo, faseFicha(valoresFicha()));
+        atualizarPrevia();
+      });
       f.addEventListener('submit', onSalvar);
       setTimeout(function () { f.elements.frota.focus(); }, 50);
     });
