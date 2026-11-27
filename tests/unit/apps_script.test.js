@@ -10,12 +10,15 @@ function ambiente(props) {
   const abas = {};
   function Aba(nome) {
     const dados = [];   // matriz de linhas
+    let maxRows = 1000; // como no Google Planilhas, a aba nasce com 1000 linhas
     const s = {
       nome, dados,
       getLastRow: () => dados.length,
-      getMaxRows: () => 1000,
+      getMaxRows: () => maxRows,
+      insertRowsAfter(_l, n) { maxRows += n; },
       setFrozenRows() {},
       getRange(r, c, nr, nc) {
+        if (r + nr - 1 > maxRows) throw new Error('As coordenadas do intervalo estão fora das dimensões da página.');
         return {
           setNumberFormat() { return this; },
           setValues(v) { v.forEach((l, i) => { while (dados.length < r + i) dados.push([]); dados[r + i - 1] = l.map(String); }); return this; },
@@ -139,4 +142,17 @@ test('menu da planilha: gera tokens (sem trocar sem confirmação) e cadastra AD
   ctx.menuCadastrarAdmin();
   assert.match(ui.alertas.at(-1), /4 a 6/);
   assert.equal(abas.inspetores.dados.length, 2);
+});
+
+test('grava além das 1000 linhas iniciais da aba', () => {
+  const { ctx, abas } = preparar();
+  post(ctx, { op: 'inspetor', token: AP, matricula: '900', inspetor: { matricula: '101', nome: 'I', perfil: 'INSPETOR', sal: 'a', pin_hash: hash('a', '1111'), ativo: true } });
+  for (let lote = 0; lote < 3; lote++) {
+    const regs = [];
+    for (let i = 0; i < 400; i++) regs.push(reg('101', lote * 1000 + i));
+    const r = post(ctx, { op: 'inspecoes', token: AP, registros: regs });
+    assert.equal(r.ok, true, r.erro);
+    assert.equal(r.aceitos.length, 400);
+  }
+  assert.equal(abas.inspecoes.dados.length, 1201);    // cabeçalho + 1200
 });

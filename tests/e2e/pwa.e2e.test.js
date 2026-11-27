@@ -161,6 +161,13 @@ test('ADMIN cancela com motivo e o status muda', async () => {
 
   const { ctx, page } = await aparelho('900', PIN_ADMIN);
   assert.equal(await page.isVisible('#btn-admin'), true);
+  // Administração → Configuração → Testar conexão: leitura e envio separados
+  await page.click('[data-ir="admin"]');
+  await page.click('[data-aba="config"]');
+  await page.click('#btn-testar');
+  const teste = await esperaTexto(page, '#msg-config', /Envio OK/);
+  assert.match(teste, /✓ Leitura OK \(4 frotas/);
+  await page.click('#tela-admin [data-ir="inicio"]');
   await page.click('[data-ir="lista"]');
   await page.click('#btn-baixar-todas');
   const item = page.locator(`.item[data-id="${id}"]`);

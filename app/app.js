@@ -1,7 +1,7 @@
 /* app.js — telas e fluxo do PWA "Inspeção de Rodantes". */
 (function () {
   'use strict';
-  var VERSAO_APP = 'v1.1.1';   // manter igual a VERSAO em sw.js
+  var VERSAO_APP = 'v1.1.2';   // manter igual a VERSAO em sw.js
   var ITM = window.ITM, DB = window.DB, Sync = window.Sync, Auth = window.Auth, V = window.Validacao, Adaptadores = window.Adaptadores;
 
   var $ = function (s, el) { return (el || document).querySelector(s); };
@@ -628,15 +628,28 @@
     Promise.all(p).then(function () { f.token.value = ''; msg('#msg-config', 'Configuração salva.'); sincronizar('config'); });
   }
 
+  /** Testa separadamente LEITURA (GET do cadastro) e ENVIO (POST de consulta, não grava nada). */
   function testarConexao() {
     var f = $('#form-config');
+    var linhas = [];
+    function mostra(final) { msg('#msg-config', linhas.join(' | ') + (final ? '' : ' | testando…'), linhas.some(function (l) { return l.indexOf('✗') === 0; })); }
     DB.cfg('token', '').then(function (tk) {
       var ad = Adaptadores.criar({ backend: f.backend.value, endpoint: f.endpoint.value.trim(), token: f.token.value.trim() || tk, aparelho: f.aparelho.value });
       if (!ad) throw new Error('Preencha endereço e token.');
-      msg('#msg-config', 'Testando…');
-      return ad.baixarCadastro();
-    }).then(function (c) {
-      msg('#msg-config', 'Conexão OK: ' + (c.frotas || []).length + ' frotas e ' + (c.inspetores || []).length + ' inspetores no servidor.');
+      msg('#msg-config', 'Testando leitura…');
+      var t0 = Date.now();
+      return ad.baixarCadastro().then(function (c) {
+        linhas.push('✓ Leitura OK (' + (c.frotas || []).length + ' frotas, ' + (c.inspetores || []).length + ' inspetores, ' + (Date.now() - t0) + ' ms)');
+      }, function (e) { linhas.push('✗ Leitura: ' + e.message); }).then(function () {
+        mostra(false);
+        var t1 = Date.now();
+        return ad.baixarStatus(['teste-de-conexao'], []).then(function () {
+          linhas.push('✓ Envio OK (' + (Date.now() - t1) + ' ms)');
+        }, function (e) { linhas.push('✗ Envio: ' + e.message); });
+      }).then(function () {
+        linhas.push('Navegador: ' + (navigator.onLine === false ? 'offline' : 'online') + ' · versão ' + VERSAO_APP);
+        mostra(true);
+      });
     }).catch(function (e) { msg('#msg-config', e.message, true); });
   }
 

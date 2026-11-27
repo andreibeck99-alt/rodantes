@@ -20,7 +20,7 @@
     return e;
   }
 
-  function buscar(url, opcoes) {
+  function buscar(url, opcoes, rotulo) {
     var ctl = typeof AbortController !== 'undefined' ? new AbortController() : null;
     var timer = ctl ? setTimeout(function () { ctl.abort(); }, TEMPO_LIMITE) : null;
     if (ctl) opcoes.signal = ctl.signal;
@@ -39,7 +39,7 @@
         return corpo;
       });
     }, function (e) {
-      throw ErroBackend('Sem conexão com o servidor: ' + (e && e.message || e), 'rede');
+      throw ErroBackend('Sem conexão com o servidor' + (rotulo ? ' (' + rotulo + ')' : '') + ': ' + (e && e.message || e), 'rede');
     }).finally(function () { if (timer) clearTimeout(timer); });
   }
 
@@ -49,12 +49,12 @@
     // text/plain evita o preflight CORS, que o Apps Script não responde.
     function post(op, corpo) {
       corpo = Object.assign({ op: op, token: token, aparelho: aparelho }, corpo);
-      return buscar(url, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(corpo), redirect: 'follow' });
+      return buscar(url, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(corpo), redirect: 'follow' }, 'envio ' + op);
     }
     function get(op, params) {
       var q = Object.assign({ op: op, token: token, aparelho: aparelho }, params || {});
       var qs = Object.keys(q).map(function (k) { return encodeURIComponent(k) + '=' + encodeURIComponent(q[k]); }).join('&');
-      return buscar(url + (url.indexOf('?') >= 0 ? '&' : '?') + qs, { method: 'GET', redirect: 'follow' });
+      return buscar(url + (url.indexOf('?') >= 0 ? '&' : '?') + qs, { method: 'GET', redirect: 'follow' }, 'leitura ' + op);
     }
     return {
       tipo: 'apps_script',
@@ -73,8 +73,8 @@
     function h() {
       return { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + cfg.token, 'X-Aparelho': cfg.aparelho || '' };
     }
-    function post(caminho, corpo) { return buscar(base + caminho, { method: 'POST', headers: h(), body: JSON.stringify(corpo) }); }
-    function get(caminho) { return buscar(base + caminho, { method: 'GET', headers: h() }); }
+    function post(caminho, corpo) { return buscar(base + caminho, { method: 'POST', headers: h(), body: JSON.stringify(corpo) }, 'envio ' + caminho); }
+    function get(caminho) { return buscar(base + caminho, { method: 'GET', headers: h() }, 'leitura ' + caminho); }
     return {
       tipo: 'api',
       enviarInspecoes: function (registros, matricula) { return post('/api/inspecoes', { matricula: matricula, registros: registros }); },

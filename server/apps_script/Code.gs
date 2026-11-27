@@ -127,8 +127,12 @@ function linhaDe(nome, obj) { return ABAS[nome].map(function (c) { return obj[c]
 
 function acrescentar(nome, objs) {
   if (!objs.length) return;
-  var sh = aba(nome);
-  sh.getRange(sh.getLastRow() + 1, 1, objs.length, ABAS[nome].length).setValues(objs.map(function (o) { return linhaDe(nome, o); }));
+  var sh = aba(nome), ini = sh.getLastRow() + 1, falta = ini + objs.length - 1 - sh.getMaxRows();
+  if (falta > 0) {   // a aba nasce com 1000 linhas: cria as que faltarem, em texto puro
+    sh.insertRowsAfter(sh.getMaxRows(), falta + 500);
+    sh.getRange(ini, 1, sh.getMaxRows() - ini + 1, ABAS[nome].length).setNumberFormat('@');
+  }
+  sh.getRange(ini, 1, objs.length, ABAS[nome].length).setValues(objs.map(function (o) { return linhaDe(nome, o); }));
 }
 
 function atualizarLinha(nome, linha, obj) {
