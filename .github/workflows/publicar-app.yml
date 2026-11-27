@@ -1,29 +1,21 @@
-# Publica a pasta app/ no Cloudflare Pages (envio direto) a cada mudança na main.
-# Gratuito: roda no GitHub Actions (menos de 1 min por publicação).
-# Precisa de dois segredos no repositório (Settings → Secrets and variables → Actions):
-#   CLOUDFLARE_API_TOKEN   token com permissão "Cloudflare Pages: Edit"
-#   CLOUDFLARE_ACCOUNT_ID  ID da conta Cloudflare
-# Nome do projeto no Cloudflare: variável CF_PAGES_PROJETO (padrão: rodantes).
-name: Publicar app no Cloudflare Pages
+# Testes do app a cada mudança na main (gratuito, menos de 1 min).
+# A PUBLICAÇÃO não é feita aqui: o projeto "rodantes" do Cloudflare Pages está ligado a este
+# repositório (Root directory = app) e publica sozinho a cada push.
+name: Testes do app
 
 on:
   push:
     branches: [main]
-    paths: ["app/**", "tabelas_itm.py", "tests/unit/**", ".github/workflows/publicar-app.yml"]
+    paths: ["app/**", "tabelas_itm.py", "tests/unit/**", "server/apps_script/**", "tools/**", ".github/workflows/publicar-app.yml"]
+  pull_request:
   workflow_dispatch:
 
 permissions:
   contents: read
 
-concurrency:
-  group: publicar-app
-  cancel-in-progress: true
-
 jobs:
-  publicar:
+  testes:
     runs-on: ubuntu-latest
-    env:
-      TEM_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN != '' && secrets.CLOUDFLARE_ACCOUNT_ID != '' }}
     steps:
       - uses: actions/checkout@v4
 
@@ -31,52 +23,5 @@ jobs:
         with:
           node-version: "22"
 
-      - name: Testes do app (ITM x tabelas_itm.py, validações, estrutura do PWA)
+      - name: Testes do app (ITM x tabelas_itm.py, validações, Apps Script, estrutura do PWA)
         run: node --test tests/unit/*.test.js
-
-      - name: Aviso - segredos do Cloudflare não configurados
-        if: env.TEM_TOKEN != 'true'
-        run: echo "::warning::Cadastre CLOUDFLARE_API_TOKEN e CLOUDFLARE_ACCOUNT_ID nos segredos do repositório para publicar."
-
-      - name: Diagnóstico do token do Cloudflare (não mostra o token)
-        if: env.TEM_TOKEN == 'true'
-        env:
-          CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CF_CONTA: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          CF_PROJETO: ${{ vars.CF_PAGES_PROJETO || 'rodantes' }}
-        run: |
-          python3 - <<'PY'
-          import json, os, urllib.request, urllib.error
-          tk, conta, proj = os.environ["CF_TOKEN"], os.environ["CF_CONTA"], os.environ["CF_PROJETO"]
-          print(f"token: {len(tk)} caracteres; espaços/quebras nas pontas: {'SIM - cole de novo' if tk != tk.strip() else 'não'}")
-          print(f"account id: {len(conta)} caracteres (esperado 32); espaços nas pontas: {'SIM - cole de novo' if conta != conta.strip() else 'não'}")
-          def api(caminho):
-              req = urllib.request.Request("https://api.cloudflare.com/client/v4" + caminho, headers={"Authorization": "Bearer " + tk.strip()})
-              try:
-                  with urllib.request.urlopen(req, timeout=30) as r:
-                      return json.load(r)
-              except urllib.error.HTTPError as e:
-                  try:
-                      return json.load(e)
-                  except Exception:
-                      return {"success": False, "errors": [{"code": e.code, "message": str(e)}]}
-          def mostra(rotulo, r):
-              erros = "; ".join(f"{x.get('code')}: {x.get('message')}" for x in r.get("errors", []))
-              print(f"{rotulo}: {'OK' if r.get('success') else 'FALHOU - ' + erros}")
-              return r
-          mostra("token de usuário válido", api("/user/tokens/verify"))
-          mostra("token de conta válido", api(f"/accounts/{conta.strip()}/tokens/verify"))
-          r = mostra("listar projetos do Pages (precisa de 'Cloudflare Pages: Read ou Edit')", api(f"/accounts/{conta.strip()}/pages/projects"))
-          if r.get("success"):
-              nomes = [p.get("name") for p in r.get("result", [])]
-              print("projetos encontrados:", nomes)
-              print(f"projeto '{proj}':", "existe" if proj in nomes else "NÃO EXISTE nesta conta")
-          PY
-
-      - name: Publicar app/ no Cloudflare Pages
-        if: env.TEM_TOKEN == 'true'
-        uses: cloudflare/wrangler-action@v3
-        with:
-          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          command: pages deploy app --project-name=${{ vars.CF_PAGES_PROJETO || 'rodantes' }} --branch=main

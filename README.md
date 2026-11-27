@@ -116,10 +116,11 @@ No aparelho: *Tipo de servidor = API interna (Python)*, URL base (ex. `https://s
 
 Publique o conteúdo de `app/` em qualquer servidor **HTTPS** estático (service worker exige HTTPS; `localhost` também serve para teste).
 
-- **Cloudflare Pages + GitHub Actions (gratuito, recomendado):**
-  1. Cloudflare → *Workers & Pages* → *Create* → aba **Pages** → **Upload assets** → nome `rodantes` → arraste a pasta `app/` → *Deploy site*. O endereço fica `https://rodantes.pages.dev`.
-  2. Atualização automática: o workflow `.github/workflows/publicar-app.yml` roda os testes e publica `app/` a cada mudança na `main`. Cadastre no GitHub (*Settings → Secrets and variables → Actions*) os segredos `CLOUDFLARE_API_TOKEN` (Cloudflare → *My Profile → API Tokens → Create Token → Custom token*, permissão *Account → Cloudflare Pages → Edit*) e `CLOUDFLARE_ACCOUNT_ID` (aparece em *Workers & Pages*, à direita). Se o projeto tiver outro nome, crie a variável `CF_PAGES_PROJETO`.
-  3. Evite o "Connect to Git" do Cloudflare: ele tenta instalar as dependências Python/Node do repositório e a publicação falha. O arquivo `app/_headers` já impede o cache do `sw.js`.
+- **Cloudflare Pages ligado ao GitHub (gratuito, é o que está em uso):** projeto `rodantes` → `https://rodantes.pages.dev`.
+  1. Cloudflare → *Workers & Pages* → *Create* → aba **Pages** → *Connect to Git* → repositório `rodantes`.
+  2. *Framework preset* = None · *Build command* **vazio** · *Build output directory* **vazio** · *Root directory (advanced)* = **`app`**. Com a raiz em `app/`, o Cloudflare não tenta instalar as dependências Python/Node do repositório (sem isso a publicação falha).
+  3. Cada `git push` na `main` publica sozinho em ~1 min. Para conferir a versão no ar, abra `https://rodantes.pages.dev/sw.js` e veja `VERSAO`.
+  4. O arquivo `app/_headers` impede o cache do `sw.js`. O workflow `.github/workflows/publicar-app.yml` só roda os testes; não publica nem precisa de token do Cloudflare.
 - **Netlify (gratuito):** *Add new site* → *Import from Git* → repositório `rodantes`; o `netlify.toml` já diz para publicar `app/` sem build.
 - **GitHub Pages:** gratuito só com repositório público (suba `app/` num repositório separado, público, se quiser usar).
 - **IIS interno:** copie `app/` para um site com certificado; adicione o tipo MIME `.webmanifest` → `application/manifest+json`. Não cacheie `sw.js` (cabeçalho `Cache-Control: no-cache` para esse arquivo).
