@@ -410,3 +410,4 @@ function menuCadastrarAdmin() {
     ui.alert('Não cadastrado: ' + e.message);
   }
 }
+
