@@ -61,6 +61,8 @@ COLS = {  # coluna do laudo -> nome padronizado
     "PASSO L/E = trena": "passo_le", "PASSO L/D =   =  mede trena": "passo_ld",
     "RODA MOTRIZ L/E": "motriz_le", "RODA MOTRIZ L/D": "motriz_ld",
     "INSPETORES": "inspetor",
+    # elevador (colunas AR/AS/AT do laudo; mesmos nomes do app). Só registro: não entra no cálculo.
+    "CORRENTE L/E": "elevador_le", "CORRENTE L/D": "elevador_ld", "Observação elevador": "obs_elevador",
 }
 for i in range(1, 9):
     COLS[f"{i}º L/E"] = f"rol_inf_le{i}"

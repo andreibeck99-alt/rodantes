@@ -1,7 +1,7 @@
 /* app.js — telas e fluxo do PWA "Inspeção de Rodantes". */
 (function () {
   'use strict';
-  var VERSAO_APP = 'v1.1.4';   // manter igual a VERSAO em sw.js
+  var VERSAO_APP = 'v1.1.5';   // manter igual a VERSAO em sw.js
   var ITM = window.ITM, DB = window.DB, Sync = window.Sync, Auth = window.Auth, V = window.Validacao, Adaptadores = window.Adaptadores;
 
   var $ = function (s, el) { return (el || document).querySelector(s); };
@@ -239,7 +239,7 @@
   function atualizarFaixas(modelo) {
     $$('#form-ficha [data-faixa]').forEach(function (el) {
       var f = modelo ? ITM.faixaTabela(modelo, ITM.componenteDoCampo(el.getAttribute('data-faixa'))) : null;
-      el.textContent = f ? 'mín ' + mm(f.min) + ' · máx ' + mm(f.max) : '';
+      el.textContent = f ? 'mín\u00a0' + mm(f.min) + ' · máx\u00a0' + mm(f.max) : '';
     });
   }
 
@@ -283,13 +283,21 @@
         '<span></span><span class="cab">LE</span><span class="cab">LD</span>' +
         linhaMedida('Rolete sup.', 'rol_sup') + linhaMedida('Roda motriz', 'motriz') + linhaMedida('Roda guia', 'guia') +
       '</div></fieldset>' +
+      '<fieldset><legend>Elevador (mm)</legend><div class="grade-medidas">' +
+        '<span></span><span class="cab">LE</span><span class="cab">LD</span>' +
+        '<span class="rot">Corrente</span>' + campoMedida('elevador_le', 'Corrente do elevador LE') + campoMedida('elevador_ld', 'Corrente do elevador LD') +
+        '</div>' +
+        '<label class="obs-elevador">Observação do elevador<textarea name="obs_elevador" id="c-obs_elevador" rows="2" ' +
+          'placeholder="Ex.: falta ferramenta, corrente soltando no rodízio…"></textarea></label>' +
+      '</fieldset>' +
       '<fieldset><legend>Observação</legend><textarea name="obs" id="c-obs" rows="3" placeholder="Ex.: horímetro trocado, rolete com vazamento…"></textarea></fieldset>' +
       '<div class="previa" id="previa" aria-live="polite"></div>';
   }
 
   function valoresFicha() {
     var f = $('#form-ficha'), v = {};
-    ['frota', 'data', 'horimetro', 'frente', 'inspetor', 'obs'].forEach(function (k) { v[k] = f.elements[k].value.trim(); });
+    ['frota', 'data', 'horimetro', 'frente', 'inspetor', 'obs', 'obs_elevador'].forEach(function (k) { v[k] = f.elements[k].value.trim(); });
+    ITM.CAMPOS_ELEVADOR.forEach(function (c) { v[c] = f.elements[c].value.trim(); });
     var g = f.querySelector('input[name="girada"]:checked'); v.girada = g ? g.value : 'NÃO';
     ITM.CAMPOS.forEach(function (c) { var el = f.elements[c]; v[c] = el && !el.disabled ? el.value.trim() : ''; });
     return v;
@@ -417,6 +425,8 @@
       frente: v.frente, inspetor: v.inspetor || s.nome, girada: v.girada === 'SIM' ? 'SIM' : 'NÃO', obs: v.obs
     };
     ITM.CAMPOS.forEach(function (c) { data[c] = ITM.numero(v[c]); });
+    ITM.CAMPOS_ELEVADOR.forEach(function (c) { data[c] = ITM.numero(v[c]); });
+    data.obs_elevador = v.obs_elevador;
     if (!ITM.temTabela(frota.modelo, 'passo')) { data.passo_le = null; data.passo_ld = null; }
     data.modelo = frota.modelo; data.unidade = frota.unidade || '';
     data.indice_previa = p.indice; data.avisos = nAvisos; data.status = 'PENDENTE';
@@ -476,6 +486,10 @@
           '<div class="linha2 status-extra">' + esc(st.extra) + '</div>' +
           '<details><summary>Ver medidas</summary><dl>' +
             '<dt>Unidade</dt><dd>' + esc(d.unidade) + '</dd><dt>Frente</dt><dd>' + esc(d.frente || '—') + '</dd>' + medidas +
+            ITM.CAMPOS_ELEVADOR.filter(function (k) { return d[k] !== null && d[k] !== undefined && d[k] !== ''; }).map(function (k) {
+              return '<dt>Elevador ' + k.slice(-2).toUpperCase() + '</dt><dd>' + fmt(d[k], 2) + ' mm</dd>';
+            }).join('') +
+            (d.obs_elevador ? '<dt>Obs. elevador</dt><dd>' + esc(d.obs_elevador) + '</dd>' : '') +
             (d.obs ? '<dt>Obs.</dt><dd>' + esc(d.obs) + '</dd>' : '') + '<dt>Id</dt><dd>' + esc(i.id) + '</dd>' +
           '</dl></details>' +
           (admin && !c && i.estado !== 'RECUSADA' ? '<button class="btn perigo pequeno btn-cancelar" type="button" data-id="' + esc(i.id) + '">Cancelar inspeção</button>' : '') +

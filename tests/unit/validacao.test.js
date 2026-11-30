@@ -42,3 +42,12 @@ test('medida não numérica bloqueia', () => {
   const r = validar({ ...base, rol_inf_ld4: 'abc' }, { modelo: 'CH570', hoje: '2026-11-26' });
   assert.ok(r.erros.some((e) => e.campo === 'rol_inf_ld4'));
 });
+
+test('elevador: vazio ok, número inválido bloqueia, acima de 5 mm avisa', () => {
+  const ctx = { modelo: 'CH570', hoje: '2026-11-26' };
+  assert.equal(validar({ ...base, elevador_le: '', elevador_ld: '' }, ctx).erros.length, 0);
+  const ok = validar({ ...base, elevador_le: '1,5', elevador_ld: '3,25' }, ctx);
+  assert.equal(ok.erros.length + ok.avisos.length, 0);
+  assert.ok(validar({ ...base, elevador_le: 'abc' }, ctx).erros.some((e) => e.campo === 'elevador_le'));
+  assert.ok(validar({ ...base, elevador_ld: '325' }, ctx).avisos.some((a) => a.campo === 'elevador_ld' && /acima do usual/.test(a.msg)));
+});

@@ -54,6 +54,10 @@
     return c.concat(['rol_sup_le', 'rol_sup_ld', 'motriz_le', 'motriz_ld', 'guia_le', 'guia_ld']);
   })();
 
+  /* Corrente do elevador (laudo: colunas AR/AS "CORRENTE L/E" e "CORRENTE L/D", em mm). Sem tabela ITM. */
+  var CAMPOS_ELEVADOR = ['elevador_le', 'elevador_ld'];
+  var ELEVADOR_MAX_USUAL = 5;   // no laudo as medidas vão de 0 a 3,5 mm; acima de 5 mm provavelmente é erro
+
   /** Converte texto pt-BR ("37,5") ou número em Number; vazio/inválido -> null. */
   function numero(v) {
     if (v === null || v === undefined) return null;
@@ -186,7 +190,7 @@
 
   var api = {
     ITM_FICTICIO: ITM_FICTICIO, ITM_ORIGEM: ITM_ORIGEM, TABELAS: TABELAS, LIMITES: LIMITES,
-    NOMES: NOMES, CAMPOS: CAMPOS, PCT_MAX: PCT_MAX,
+    NOMES: NOMES, CAMPOS: CAMPOS, PCT_MAX: PCT_MAX, CAMPOS_ELEVADOR: CAMPOS_ELEVADOR, ELEVADOR_MAX_USUAL: ELEVADOR_MAX_USUAL,
     numero: numero, componenteDoCampo: componenteDoCampo, temTabela: temTabela,
     pctDesgaste: pctDesgaste, faixaEsperada: faixaEsperada, foraDaFaixa: foraDaFaixa,
     corSelo: corSelo, previa: previa, rotuloCampo: rotuloCampo, faixaTabela: faixaTabela

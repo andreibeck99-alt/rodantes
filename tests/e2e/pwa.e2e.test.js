@@ -101,10 +101,10 @@ test('lança offline, recarrega offline, volta online e envia sem duplicar', asy
   assert.match(await page.textContent('#info-frota'), /CH570 · Clementina/);
   assert.equal(await page.inputValue('#c-frente'), 'F01', 'frente padrão = frente da frota');
   // mínimo e máximo da tabela ITM oficial embaixo de cada campo
-  assert.equal(await page.textContent('[data-faixa="elo_le"]'), 'mín 86,5 · máx 98,0');
-  assert.equal(await page.textContent('[data-faixa="elo_ld"]'), 'mín 86,5 · máx 98,0');
-  assert.equal(await page.textContent('[data-faixa="rol_inf_ld8"]'), 'mín 176,0 · máx 200,0');
-  assert.equal(await page.textContent('[data-faixa="guia_le"]'), 'mín 23,0 · máx 32,0');
+  assert.equal(await page.textContent('[data-faixa="elo_le"]'), 'mín\u00a086,5 · máx\u00a098,0');
+  assert.equal(await page.textContent('[data-faixa="elo_ld"]'), 'mín\u00a086,5 · máx\u00a098,0');
+  assert.equal(await page.textContent('[data-faixa="rol_inf_ld8"]'), 'mín\u00a0176,0 · máx\u00a0200,0');
+  assert.equal(await page.textContent('[data-faixa="guia_le"]'), 'mín\u00a023,0 · máx\u00a032,0');
   await page.fill('#c-horimetro', '1000,5');
   await page.fill('#c-elo_le', '93,9');     // CH570: 40%
   await page.fill('#c-elo_ld', '93,9');
@@ -114,6 +114,10 @@ test('lança offline, recarrega offline, volta online e envia sem duplicar', asy
   assert.match(await page.getAttribute('[data-selo="bucha_le"]', 'class'), /amarelo/);   // 90%
   assert.equal(await page.textContent('#previa-indice'), '90');                         // bucha 90/100 > elo 40/50=80
   assert.equal(await page.textContent('#previa-governa'), 'Bucha');
+  await page.fill('#c-elevador_le', '1,5');
+  await page.fill('#c-elevador_ld', '2');
+  await page.fill('#c-obs_elevador', 'elevador ok');
+  assert.equal(await page.textContent('[data-faixa="elevador_le"]'), '');   // sem tabela ITM
   await page.fill('#c-obs', 'teste e2e (dados fictícios)');
   await page.click('#btn-salvar');
   await page.waitForSelector('#tela-lista:not([hidden])');
@@ -154,6 +158,9 @@ test('lança offline, recarrega offline, volta online e envia sem duplicar', asy
   assert.equal(doc.data.indice_previa, 90);
   assert.equal(doc.data.origem, 'PWA');
   assert.equal(doc.data.rol_inf_le1, null);
+  assert.equal(doc.data.elevador_le, 1.5);
+  assert.equal(doc.data.elevador_ld, 2);
+  assert.equal(doc.data.obs_elevador, 'elevador ok');
   await ctx.close();
 });
 

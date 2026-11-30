@@ -29,7 +29,8 @@ TK_AP, TK_AG = "tk-ap-integracao", "tk-ag-integracao"
 ROL = [f"rol_inf_{l}{i}" for l in ("le", "ld") for i in range(1, 9)]
 CAMPOS_LAUDO = (["linha_laudo", "frota", "modelo_raw", "frente", "unidade", "status_vistoria", "data", "horimetro", "girada",
                  "elo_le", "elo_ld", "bucha_le", "bucha_ld", "passo_le", "passo_ld", "rol_sup_le", "rol_sup_ld",
-                 "motriz_le", "motriz_ld", "guia_le", "guia_ld", "obs_corrente", "inspetor"] + ROL)
+                 "motriz_le", "motriz_ld", "guia_le", "guia_ld", "obs_corrente", "inspetor",
+                 "elevador_le", "elevador_ld", "obs_elevador"] + ROL)
 
 
 def medida(modelo, comp, pct):
@@ -56,7 +57,7 @@ def historico(frota, modelo, unidade, frente, inicio, h0, n):
                  rol_sup_le=medida(modelo, "ROLETE_SUP", 30), rol_sup_ld=medida(modelo, "ROLETE_SUP", 30),
                  motriz_le=medida(modelo, "MOTRIZ", 40), motriz_ld=medida(modelo, "MOTRIZ", 40),
                  guia_le=medida(modelo, "RODA_GUIA", 20), guia_ld=medida(modelo, "RODA_GUIA", 20),
-                 obs_corrente="", inspetor="Inspetor Fictício")
+                 obs_corrente="", inspetor="Inspetor Fictício", elevador_le=1.0, elevador_ld=1.0, obs_elevador="S/INFO")
         if modelo == "CH570":
             r.update(passo_le=medida(modelo, "PASSO", pct * 0.8), passo_ld=medida(modelo, "PASSO", pct * 0.8))
         for c in ROL:
@@ -133,7 +134,8 @@ def ficha_pwa(frota, modelo, unidade, frente, data, horimetro, autor, pct, girad
              bucha_le=medida(modelo, "BUCHA", pct * 0.6), bucha_ld=medida(modelo, "BUCHA", pct * 0.6),
              passo_le=medida(modelo, "PASSO", pct * 0.8) if modelo == "CH570" else None,
              passo_ld=medida(modelo, "PASSO", pct * 0.8) if modelo == "CH570" else None,
-             rol_sup_le=None, rol_sup_ld=None, motriz_le=None, motriz_ld=None, guia_le=None, guia_ld=None)
+             rol_sup_le=None, rol_sup_ld=None, motriz_le=None, motriz_ld=None, guia_le=None, guia_ld=None,
+             elevador_le=2.5, elevador_ld=3.25, obs_elevador="corrente do elevador soltando")
     for c in ROL:
         d[c] = None
     return {"id": i, "autor": autor, "data": d}
@@ -207,6 +209,13 @@ def test_sincronizar_com_agente_real(api, tmp_path, monkeypatch):
     for k, f in cad.items():   # mesmo resultado do cadastro_app.json gerado pelo exportar_dashboard.py
         assert f["prioridade"] == app_json[k]["prioridade"] and f["fase"] == app_json[k]["fase"], k
         assert round(f["ult_horimetro"]) == app_json[k]["horimetro"] and f["ult_data"] == app_json[k]["data"], k
+
+    # elevador lançado no app chega à base do agente (aba BD_Inspecoes), sem entrar no cálculo
+    import pandas as pd
+    bd = pd.read_excel(ag / "saida" / "Base_Rodantes.xlsx", sheet_name="BD_Inspecoes")
+    linha = bd[bd["linha_laudo"].astype(str) == f"APP:{valida['id']}"].iloc[0]
+    assert float(linha["elevador_le"]) == 2.5 and float(linha["elevador_ld"]) == 3.25
+    assert linha["obs_elevador"] == "corrente do elevador soltando"
 
     leia = (dash / "LEIAME_ATUALIZACAO.txt").read_text(encoding="utf-8")
     assert "INSPEÇÕES NOVAS (2)" in leia and "CANCELADAS APLICADAS (1)" in leia and "horímetro digitado errado" in leia

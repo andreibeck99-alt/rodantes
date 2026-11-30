@@ -40,6 +40,7 @@ CAMPOS_MEDIDA = (
     ["elo_le", "elo_ld", "bucha_le", "bucha_ld", "passo_le", "passo_ld"]
     + [f"rol_inf_{l}{i}" for l in ("le", "ld") for i in range(1, 9)]
     + ["rol_sup_le", "rol_sup_ld", "motriz_le", "motriz_ld", "guia_le", "guia_ld"]
+    + ["elevador_le", "elevador_ld"]
 )
 RE_DATA = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 RE_MATRICULA = re.compile(r"^[A-Za-z0-9._-]{1,30}$")

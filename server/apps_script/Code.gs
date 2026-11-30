@@ -19,7 +19,7 @@ var ABAS = {
   frotas: ['frota', 'modelo', 'unidade', 'frente', 'ult_horimetro', 'ult_data', 'fase', 'prioridade', 'atualizado_em']
 };
 var CAMPOS_MEDIDA = ['elo_le', 'elo_ld', 'bucha_le', 'bucha_ld', 'passo_le', 'passo_ld',
-  'rol_sup_le', 'rol_sup_ld', 'motriz_le', 'motriz_ld', 'guia_le', 'guia_ld'];
+  'rol_sup_le', 'rol_sup_ld', 'motriz_le', 'motriz_ld', 'guia_le', 'guia_ld', 'elevador_le', 'elevador_ld'];
 (function () { ['le', 'ld'].forEach(function (l) { for (var i = 1; i <= 8; i++) CAMPOS_MEDIDA.push('rol_inf_' + l + i); }); })();
 var MAX_LOTE = 500;
 

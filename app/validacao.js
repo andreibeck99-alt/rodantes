@@ -46,6 +46,17 @@
       }
     });
 
+    ITM.CAMPOS_ELEVADOR.forEach(function (campo) {
+      var v = ficha[campo];
+      if (v === '' || v === null || v === undefined) return;
+      var n = ITM.numero(v), lado = campo.slice(-2).toUpperCase();
+      if (n === null || n < 0) { erros.push({ campo: campo, msg: 'Corrente do elevador ' + lado + ': valor inválido.' }); return; }
+      if (n > ITM.ELEVADOR_MAX_USUAL) {
+        avisos.push({ campo: campo, msg: 'Corrente do elevador ' + lado + ' = ' + fmt(n, 2) + ' mm está acima do usual (até ' +
+          fmt(ITM.ELEVADOR_MAX_USUAL, 0) + ' mm). Confira a medida.' });
+      }
+    });
+
     if (ITM.numero(ficha.elo_le) === null && ITM.numero(ficha.elo_ld) === null) {
       avisos.push({ campo: 'elo_le', msg: 'Sem medida de elo: o agente não consegue detectar troca de corrente sem ela.' });
     }

@@ -151,8 +151,10 @@ legend { font-weight: 900; font-size: 1.1rem; padding: 0 6px; }
 
 /* Mínimo e máximo da tabela ITM embaixo de cada campo */
 .celula { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-.faixa-itm { font-size: .78rem; line-height: 1.2; color: var(--texto-2); text-align: right; padding-right: 4px; white-space: nowrap; }
+.faixa-itm { font-size: .78rem; line-height: 1.2; color: var(--texto-2); text-align: right; padding-right: 4px; }
 .faixa-itm:empty { display: none; }
+
+.obs-elevador { margin: 12px 0 0; }
 
 /* Lista */
 .item { border: 2px solid var(--borda); border-radius: var(--raio); padding: 12px; margin-bottom: 10px; background: var(--superficie); }
