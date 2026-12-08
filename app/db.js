@@ -1,9 +1,10 @@
 /* db.js — IndexedDB (página e service worker). Nenhum dado vai para localStorage. */
 (function (raiz) {
   'use strict';
-  var NOME = 'rodantes', VERSAO = 1;
+  var NOME = 'rodantes', VERSAO = 2;   // v2: store eventos
   var STORES = {
     inspecoes: 'id',          // {id, autor, data:{ficha}, estado:'LOCAL'|'ENVIADA'|'PROCESSADA', ...}
+    eventos: 'id',            // giro/destruição: {id, autor, data:{tipo, frota, data, horimetro, obs...}, estado}
     fila_envio: 'id',         // {id, tipo:'inspecao'|'cancelamento'|'inspetor', ref, tentativas, ultimo_erro, criado_em}
     cadastro: 'chave',        // frotas | frentes | inspetores | meta
     cancelamentos: 'chave',   // "<matricula>__<id>" -> registro do contrato

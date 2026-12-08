@@ -165,6 +165,23 @@ def test_sincronizar_com_agente_real(api, tmp_path, monkeypatch):
     chamar(api, "/api/inspetores", {"matricula": "900", "inspetor": {"matricula": "102", "nome": "Fictício 102", "perfil": "INSPETOR",
                                                                      "sal": "s", "pin_hash": "0" * 64, "ativo": False}})
 
+    # equipe de rodantes lança no app: um evento válido para a 9003 e um (cancelado) para a 9501
+    ult_9003 = [r for r in linhas if r["frota"] == "9003"][-1]
+    tipo_9003 = "DESTRUICAO" if ult_9003["girada"] == "SIM" else "GIRO"
+    fase_esperada_9003 = "1" if tipo_9003 == "DESTRUICAO" else "2"
+    d_ev = (date.fromisoformat(ult_9003["data"]) + timedelta(days=5)).isoformat()
+
+    def evento(frota, tipo, dia, h, ts):
+        i = f"EV_{frota}_{dia}_{ts}"
+        return {"id": i, "autor": "101", "data": {"id": i, "tipo": tipo, "frota": frota, "data": dia, "horimetro": float(h),
+                                                    "obs": "lançado pela equipe de rodantes", "criado_em": f"{dia}T12:00:00Z",
+                                                    "criado_por": "101", "origem": "PWA", "status": "PENDENTE"}}
+    ev_ok = evento("9003", tipo_9003, d_ev, ult_9003["horimetro"] + 80, 1)
+    ev_errado = evento("9501", "GIRO" if ult_9501["girada"] != "SIM" else "DESTRUICAO", d_ev, ult_9501["horimetro"] + 80, 2)
+    assert len(chamar(api, "/api/eventos", {"registros": [ev_ok, ev_errado]})["aceitos"]) == 2
+    chamar(api, "/api/cancelamentos", {"matricula": "900", "cancelamento": {
+        "autor": "101", "id": ev_errado["id"], "cancelado_por": "900", "motivo_cancelamento": "frota errada"}})
+
     monkeypatch.setenv("RODANTES_TOKEN_AGENTE", TK_AG)
     rc = sincronizar.main(["--agente-dir", str(ag), "--laudo", str(laudo), "--entradas", str(tmp_path / "entradas"),
                            "--backend", "api", "--endpoint", api, "--log", str(tmp_path / "sync.log")])
@@ -217,7 +234,19 @@ def test_sincronizar_com_agente_real(api, tmp_path, monkeypatch):
     assert float(linha["elevador_le"]) == 2.5 and float(linha["elevador_ld"]) == 3.25
     assert linha["obs_elevador"] == "corrente do elevador soltando"
 
+    # evento do app mudou a fase da 9003 no planejamento e no cadastro publicado; o cancelado não mexeu na 9501
+    plan = pd.read_excel(ag / "saida" / "Base_Rodantes.xlsx", sheet_name="Planejamento").astype({"frota": str}).set_index("frota")
+    assert str(plan.loc["9003", "fase"]).startswith(fase_esperada_9003), plan.loc["9003", "fase"]
+    assert cad["9003"]["fase"] == fase_esperada_9003
+    assert cad["9501"]["fase"] == ("2" if ult_9501["girada"] == "SIM" else "1")
+    ev_bd = pd.read_excel(ag / "saida" / "Base_Rodantes.xlsx", sheet_name="BD_Eventos")
+    assert (ev_bd["os"].astype(str) == f"APP:{ev_ok['id']}").sum() == 1
+    assert not (ev_bd["os"].astype(str) == f"APP:{ev_errado['id']}").any()
+    st_ev = chamar(api, "/api/status", {"ids": [ev_ok["id"], ev_errado["id"]], "chaves": []})["inspecoes"]
+    assert st_ev[ev_ok["id"]]["status"] == "PROCESSADO" and st_ev[ev_errado["id"]]["status"] == "PENDENTE"
+
     leia = (dash / "LEIAME_ATUALIZACAO.txt").read_text(encoding="utf-8")
-    assert "INSPEÇÕES NOVAS (2)" in leia and "CANCELADAS APLICADAS (1)" in leia and "horímetro digitado errado" in leia
+    assert "INSPEÇÕES NOVAS (2)" in leia and "CANCELADAS APLICADAS (2)" in leia and "horímetro digitado errado" in leia
+    assert "GIRO / DESTRUIÇÃO LANÇADOS NO APP (1)" in leia and "Frota 9003" in leia
     assert "Cadastro publicado para os aparelhos: 4 frotas." in leia
     assert isinstance(achados, str)

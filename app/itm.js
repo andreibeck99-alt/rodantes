@@ -70,6 +70,18 @@
     return isFinite(n) ? n : null;
   }
 
+  /**
+   * Horímetro: aceita o ponto de milhar brasileiro. "17.740" = 17740 h (e não 17,74); "1.050" = 1050.
+   * "17.740,5" e "17740,5" também valem. As medidas em mm continuam com numero() ("93.9" = 93,9).
+   */
+  function horimetro(v) {
+    if (typeof v === 'string') {
+      var s = v.trim().replace(/\s/g, '');
+      if (/^\d{1,3}(\.\d{3})+$/.test(s)) return parseFloat(s.replace(/\./g, ''));
+    }
+    return numero(v);
+  }
+
   /** Nome do campo da ficha -> componente da tabela (elo_le -> elo, rol_inf_ld3 -> rol_inf). */
   function componenteDoCampo(campo) {
     if (/^rol_inf_/.test(campo)) return 'rol_inf';
@@ -191,7 +203,7 @@
   var api = {
     ITM_FICTICIO: ITM_FICTICIO, ITM_ORIGEM: ITM_ORIGEM, TABELAS: TABELAS, LIMITES: LIMITES,
     NOMES: NOMES, CAMPOS: CAMPOS, PCT_MAX: PCT_MAX, CAMPOS_ELEVADOR: CAMPOS_ELEVADOR, ELEVADOR_MAX_USUAL: ELEVADOR_MAX_USUAL,
-    numero: numero, componenteDoCampo: componenteDoCampo, temTabela: temTabela,
+    numero: numero, horimetro: horimetro, componenteDoCampo: componenteDoCampo, temTabela: temTabela,
     pctDesgaste: pctDesgaste, faixaEsperada: faixaEsperada, foraDaFaixa: foraDaFaixa,
     corSelo: corSelo, previa: previa, rotuloCampo: rotuloCampo, faixaTabela: faixaTabela
   };

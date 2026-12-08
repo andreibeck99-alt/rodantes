@@ -51,3 +51,18 @@ test('elevador: vazio ok, número inválido bloqueia, acima de 5 mm avisa', () =
   assert.ok(validar({ ...base, elevador_le: 'abc' }, ctx).erros.some((e) => e.campo === 'elevador_le'));
   assert.ok(validar({ ...base, elevador_ld: '325' }, ctx).avisos.some((a) => a.campo === 'elevador_ld' && /acima do usual/.test(a.msg)));
 });
+
+test('lançamento de giro/destruição: obrigatórios, data futura e avisos de fase e horímetro', () => {
+  const { validarEvento } = require(path.resolve(__dirname, '../../app/validacao.js'));
+  const ev = { tipo: 'GIRO', frota: '9001', data: '2026-11-20', horimetro: '1500' };
+  const ctx = { hoje: '2026-11-26', fase: '1', ultima: { data: '2026-11-10', horimetro: 1400 } };
+  assert.deepEqual(validarEvento(ev, ctx), { erros: [], avisos: [] });
+  assert.deepEqual(validarEvento({}, ctx).erros.map((e) => e.campo).sort(), ['data', 'frota', 'horimetro', 'tipo']);
+  assert.ok(validarEvento({ ...ev, data: '2026-11-27' }, ctx).erros.some((e) => /futura/.test(e.msg)));
+  assert.ok(validarEvento(ev, { ...ctx, fase: '2' }).avisos.some((a) => /já consta como girada/.test(a.msg)));
+  assert.ok(validarEvento({ ...ev, tipo: 'DESTRUICAO' }, ctx).avisos.some((a) => /1ª vida/.test(a.msg)));
+  assert.equal(validarEvento({ ...ev, tipo: 'DESTRUICAO' }, { ...ctx, fase: '2' }).avisos.length, 0);
+  assert.ok(validarEvento({ ...ev, horimetro: '1300' }, ctx).avisos.some((a) => /menor/.test(a.msg)));
+  assert.ok(validarEvento({ ...ev, horimetro: '9000' }, ctx).avisos.some((a) => /h\/dia/.test(a.msg)));
+  assert.ok(validarEvento({ ...ev, data: '2026-11-01' }, ctx).avisos.some((a) => /anterior/.test(a.msg)));
+});

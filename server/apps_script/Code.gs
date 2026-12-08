@@ -7,13 +7,14 @@
  *   TOKEN_AGENTE     token do sincronizar.py
  *
  * Operações (POST com corpo JSON em text/plain, ou GET com parâmetros):
- *   cadastro | inspecoes | cancelamento | status | inspetor | listar     (token de aparelho)
+ *   cadastro | inspecoes | eventos | cancelamento | status | inspetor | listar   (token de aparelho)
  *   exportar | marcar | publicar_cadastro                                (token do agente)
  * Resposta sempre JSON {ok:true,...} ou {ok:false, erro, codigo:'acesso'|'dados'}.
  */
 
 var ABAS = {
   inspecoes: ['id', 'autor', 'frota', 'data', 'horimetro', 'status', 'recebido_em', 'processado_em', 'aparelho', 'json'],
+  eventos: ['id', 'autor', 'frota', 'tipo', 'data', 'horimetro', 'obs', 'status', 'recebido_em', 'processado_em', 'aparelho', 'json'],
   cancelamentos: ['chave', 'id', 'autor', 'frota', 'data', 'cancelado_em', 'cancelado_por', 'motivo_cancelamento', 'sync', 'recebido_em', 'json'],
   inspetores: ['matricula', 'nome', 'perfil', 'sal', 'pin_hash', 'ativo', 'atualizado_em', 'atualizado_por'],
   frotas: ['frota', 'modelo', 'unidade', 'frente', 'ult_horimetro', 'ult_data', 'fase', 'prioridade', 'atualizado_em']
@@ -54,6 +55,7 @@ function tratar(p) {
     return resposta(comTrava(function () {
       switch (op) {
         case 'inspecoes': return opInspecoes(p.registros, String(p.aparelho || '').slice(0, 60));
+        case 'eventos': return opInspecoes(p.registros, String(p.aparelho || '').slice(0, 60), 'eventos');
         case 'cancelamento': return opCancelamento(p.matricula, p.cancelamento);
         case 'inspetor': return opInspetor(p.matricula, p.inspetor);
         case 'listar': return opListar(p.matricula);
@@ -196,16 +198,36 @@ function validarInspecao(reg) {
   return null;
 }
 
-function opInspecoes(registros, aparelho) {
+/** Lançamento de giro/destruição feito pela equipe de rodantes. */
+function validarEvento(reg) {
+  if (!reg || typeof reg !== 'object') return 'registro inválido';
+  var id = reg.id, d = reg.data;
+  if (typeof id !== 'string' || !id || id.length > 120) return 'id inválido';
+  if (!d || typeof d !== 'object') return 'evento sem dados';
+  if (d.id !== undefined && d.id !== null && d.id !== id) return 'id do evento diferente do id do registro';
+  if (d.criado_por !== undefined && String(d.criado_por) !== String(reg.autor)) return 'criado_por diferente do autor';
+  if (d.tipo !== 'GIRO' && d.tipo !== 'DESTRUICAO') return 'tipo deve ser GIRO ou DESTRUICAO';
+  if (!d.frota) return 'falta frota';
+  if (typeof d.data !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(d.data)) return 'data inválida';
+  if (typeof d.horimetro !== 'number' || !isFinite(d.horimetro)) return 'horímetro inválido';
+  if (id.indexOf('EV_' + d.frota + '_' + d.data + '_') !== 0) return 'id fora do padrão EV_<frota>_<data>_<timestamp>';
+  if (JSON.stringify(d).length > 10000) return 'evento grande demais';
+  return null;
+}
+
+/** Grava inspeções (padrão) ou eventos (tabela = 'eventos'). Upsert por id: reenvio não duplica. */
+function opInspecoes(registros, aparelho, tabela) {
+  tabela = tabela === 'eventos' ? 'eventos' : 'inspecoes';
+  var validar = tabela === 'eventos' ? validarEvento : validarInspecao;
   if (!Array.isArray(registros)) throw ErroApi('registros ausentes');
   var existentes = {};
-  lerTabela('inspecoes').forEach(function (r) { existentes[texto(r.id)] = texto(r.autor); });
+  lerTabela(tabela).forEach(function (r) { existentes[texto(r.id)] = texto(r.autor); });
   var autorizados = {};
   inspetores().forEach(function (i) { if (i.ativo) autorizados[i.matricula] = 1; });
   var aceitos = [], recusados = [], novos = [];
   registros.slice(0, MAX_LOTE).forEach(function (reg) {
     var id = reg && reg.id;
-    var motivo = validarInspecao(reg);
+    var motivo = validar(reg);
     if (!motivo && !autorizados[String(reg.autor)]) motivo = 'inspetor não autorizado';
     if (motivo) { recusados.push({ id: id, motivo: motivo }); return; }
     if (existentes[id] !== undefined) {           // upsert por id: nunca duplica
@@ -215,12 +237,12 @@ function opInspecoes(registros, aparelho) {
     }
     var d = JSON.parse(JSON.stringify(reg.data));
     d.id = id; d.status = 'PENDENTE';
-    novos.push({ id: id, autor: String(reg.autor), frota: String(d.frota), data: d.data, horimetro: d.horimetro, status: 'PENDENTE',
-      recebido_em: agora(), aparelho: aparelho, json: JSON.stringify(d) });
+    novos.push({ id: id, autor: String(reg.autor), frota: String(d.frota), tipo: d.tipo, data: d.data, horimetro: d.horimetro,
+      obs: d.obs, status: 'PENDENTE', recebido_em: agora(), aparelho: aparelho, json: JSON.stringify(d) });
     existentes[id] = String(reg.autor);
     aceitos.push(id);
   });
-  acrescentar('inspecoes', novos);
+  acrescentar(tabela, novos);
   return { ok: true, aceitos: aceitos, recusados: recusados };
 }
 
@@ -234,7 +256,8 @@ function opCancelamento(matricula, c) {
   var chave = autor + '__' + id;
   var ja = lerTabela('cancelamentos').filter(function (r) { return texto(r.chave) === chave; })[0];
   if (ja) return { ok: true, chave: chave, cancelamento: JSON.parse(ja.json) };
-  var insp = lerTabela('inspecoes').filter(function (r) { return texto(r.id) === id; })[0];
+  var achaId = function (r) { return texto(r.id) === id; };
+  var insp = lerTabela('inspecoes').filter(achaId)[0] || lerTabela('eventos').filter(achaId)[0];
   var noDash = !!(insp && texto(insp.status) === 'PROCESSADO');
   var d = insp ? JSON.parse(insp.json) : {};
   var reg = {
@@ -271,6 +294,7 @@ function opInspetor(matricula, i) {
 function opStatus(ids, chaves) {
   var mi = {}, mc = {}, out = { ok: true, inspecoes: {}, cancelamentos: {} };
   lerTabela('inspecoes').forEach(function (r) { mi[texto(r.id)] = r; });
+  lerTabela('eventos').forEach(function (r) { mi[texto(r.id)] = r; });
   lerTabela('cancelamentos').forEach(function (r) { mc[texto(r.chave)] = r; });
   ids.slice(0, 2000).forEach(function (id) {
     var r = mi[id]; if (r) out.inspecoes[id] = { status: texto(r.status), processado_em: texto(r.processado_em) || null };
@@ -292,25 +316,32 @@ function opExportar() {
   });
   var canc = {};
   lerTabela('cancelamentos').forEach(function (r) { var c = JSON.parse(r.json); c.sync = texto(r.sync); canc[texto(r.chave)] = c; });
-  return { autorizados: autorizados, docs: docs, cancelamentos: canc };
+  var eventos = lerTabela('eventos').map(function (r) {
+    var d = JSON.parse(r.json);
+    d.status = texto(r.status);
+    if (texto(r.processado_em)) d.processado_em = texto(r.processado_em);
+    return { id: texto(r.id), autor: texto(r.autor), data: d };
+  });
+  return { autorizados: autorizados, docs: docs, cancelamentos: canc, eventos: eventos };
 }
 
 function opListar(matricula) {
   exigeAdmin(matricula);
   var e = opExportar();
-  return { ok: true, docs: e.docs.map(function (d) { d.status = d.data.status; d.processado_em = d.data.processado_em || null; return d; }), cancelamentos: e.cancelamentos };
+  var comStatus = function (d) { d.status = d.data.status; d.processado_em = d.data.processado_em || null; return d; };
+  return { ok: true, docs: e.docs.map(comStatus), cancelamentos: e.cancelamentos, eventos: e.eventos.map(comStatus) };
 }
 
 function opMarcar(processados, cancelamentosOk) {
   var ni = 0, nc = 0;
   var mi = {};
-  lerTabela('inspecoes').forEach(function (r) { mi[texto(r.id)] = r; });
+  ['inspecoes', 'eventos'].forEach(function (t) { lerTabela(t).forEach(function (r) { r._tabela = t; mi[texto(r.id)] = r; }); });
   lista(processados).forEach(function (p) {
     var id = typeof p === 'object' ? p.id : p, quando = (typeof p === 'object' && p.processado_em) || agora();
     var r = mi[id]; if (!r) return;
     var d = JSON.parse(r.json); d.status = 'PROCESSADO'; d.processado_em = quando;
     r.status = 'PROCESSADO'; r.processado_em = quando; r.json = JSON.stringify(d);
-    atualizarLinha('inspecoes', r._linha, r); ni++;
+    atualizarLinha(r._tabela, r._linha, r); ni++;
   });
   var mc = {};
   lerTabela('cancelamentos').forEach(function (r) { mc[texto(r.chave)] = r; });

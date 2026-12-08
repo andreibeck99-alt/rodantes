@@ -2,6 +2,7 @@
  * adaptadores.js — interface única com o backend central.
  *
  *   enviarInspecoes(registros, matricula)  -> {aceitos:[id], recusados:[{id, motivo}]}
+ *   enviarEventos(registros, matricula)    -> idem, para os lançamentos de giro/destruição
  *   enviarCancelamento(cancelamento, matricula) -> {chave, cancelamento}
  *   baixarCadastro()                       -> {frotas, frentes, inspetores, atualizado_em}
  *   baixarStatus(ids, chaves)              -> {inspecoes:{id:{status, processado_em}}, cancelamentos:{chave:{sync}}}
@@ -59,6 +60,7 @@
     return {
       tipo: 'apps_script',
       enviarInspecoes: function (registros, matricula) { return post('inspecoes', { matricula: matricula, registros: registros }); },
+      enviarEventos: function (registros, matricula) { return post('eventos', { matricula: matricula, registros: registros }); },
       enviarCancelamento: function (c, matricula) { return post('cancelamento', { matricula: matricula, cancelamento: c }); },
       baixarCadastro: function () { return get('cadastro'); },
       baixarStatus: function (ids, chaves) { return post('status', { ids: ids || [], chaves: chaves || [] }); },
@@ -78,6 +80,7 @@
     return {
       tipo: 'api',
       enviarInspecoes: function (registros, matricula) { return post('/api/inspecoes', { matricula: matricula, registros: registros }); },
+      enviarEventos: function (registros, matricula) { return post('/api/eventos', { matricula: matricula, registros: registros }); },
       enviarCancelamento: function (c, matricula) { return post('/api/cancelamentos', { matricula: matricula, cancelamento: c }); },
       baixarCadastro: function () { return get('/api/cadastro'); },
       baixarStatus: function (ids, chaves) { return post('/api/status', { ids: ids || [], chaves: chaves || [] }); },

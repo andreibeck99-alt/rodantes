@@ -364,10 +364,12 @@ def executar(c: dict) -> dict:
     for k in ("autorizados", "docs", "cancelamentos"):
         if k not in leitura:
             raise ErroSync(f"exportação do backend sem o campo '{k}'")
-    leitura = {"autorizados": leitura["autorizados"], "docs": leitura["docs"], "cancelamentos": leitura["cancelamentos"]}
+    leitura = {"autorizados": leitura["autorizados"], "docs": leitura["docs"], "cancelamentos": leitura["cancelamentos"],
+               # lançamentos de giro/destruição feitos no app (backend antigo sem eventos: lista vazia)
+               "eventos": leitura.get("eventos") or []}
     gravar_json(c["leitura"], leitura)
-    LOG.info("   %d inspeções, %d cancelamentos, %d autorizados -> %s", len(leitura["docs"]),
-             len(leitura["cancelamentos"]), len(leitura["autorizados"]), c["leitura"])
+    LOG.info("   %d inspeções, %d eventos de giro/destruição, %d cancelamentos, %d autorizados -> %s", len(leitura["docs"]),
+             len(leitura["eventos"]), len(leitura["cancelamentos"]), len(leitura["autorizados"]), c["leitura"])
 
     # 2. mescla (só acrescenta)
     LOG.info("2/7 mesclando na base %s", c["base"])
@@ -405,11 +407,16 @@ def executar(c: dict) -> dict:
     nao_mescladas = [d["id"] for d in novas if str(d["id"]) not in ids_depois]
     if nao_mescladas:
         LOG.warning("   %d inspeção(ões) não entraram na base e ficam PENDENTE: %s", len(nao_mescladas), nao_mescladas[:10])
+    ev_novos = [e for e in leitura["eventos"]
+                if str(e["data"].get("status")) != "PROCESSADO" and str(e["id"]) not in ids_cancelados]
+    ev_usados = [e for e in ev_novos if str(e["id"]) in ids_depois]
+    nao_mescladas += [e["id"] for e in ev_novos if str(e["id"]) not in ids_depois]
     canc_aplicar = [k for k, v in canc.items() if v.get("sync") != "OK"]
     quando = agora_iso()
-    LOG.info("5/7 marcando %d inspeção(ões) PROCESSADO e %d cancelamento(s) OK", len(usadas), len(canc_aplicar))
-    if not c["seco"] and (usadas or canc_aplicar):
-        be.marcar([{"id": d["id"], "processado_em": quando} for d in usadas], canc_aplicar)
+    LOG.info("5/7 marcando %d inspeção(ões) e %d evento(s) PROCESSADO e %d cancelamento(s) OK",
+             len(usadas), len(ev_usados), len(canc_aplicar))
+    if not c["seco"] and (usadas or ev_usados or canc_aplicar):
+        be.marcar([{"id": d["id"], "processado_em": quando} for d in usadas + ev_usados], canc_aplicar)
 
     # 6. cadastro de frotas
     LOG.info("6/7 publicando cadastro de frotas a partir de %s (aba %s)", Path(c["saida"]) / "Base_Rodantes.xlsx", c["aba"])
@@ -421,13 +428,17 @@ def executar(c: dict) -> dict:
     ant = {str(f["frota"]): f for f in atual}
     mudou_prior = [(f["frota"], (ant.get(str(f["frota"])) or {}).get("prioridade"), f.get("prioridade"))
                    for f in novo if str((ant.get(str(f["frota"])) or {}).get("prioridade") or "") != str(f.get("prioridade") or "")]
+    mudou_fase = [(f["frota"], (ant.get(str(f["frota"])) or {}).get("fase"), f.get("fase"))
+                  for f in novo if str(f["frota"]) in ant and str(ant[str(f["frota"])].get("fase") or "") != str(f.get("fase") or "")]
 
     # 7. LEIAME
     LOG.info("7/7 gravando LEIAME_ATUALIZACAO.txt")
-    resumo.update({"novas": usadas, "canceladas": [canc[k] for k in canc_aplicar], "prioridades": mudou_prior,
+    resumo.update({"novas": usadas, "eventos": ev_usados, "fases": mudou_fase,
+                   "canceladas": [canc[k] for k in canc_aplicar], "prioridades": mudou_prior,
                    "frotas": len(novo), "fim": agora_iso(), "nao_mescladas": nao_mescladas})
     gravar_leiame(Path(c["dash"]) / "LEIAME_ATUALIZACAO.txt", resumo, c)
-    LOG.info("concluído: %d nova(s), %d cancelada(s), %d mudança(s) de prioridade", len(usadas), len(canc_aplicar), len(mudou_prior))
+    LOG.info("concluído: %d nova(s), %d evento(s), %d cancelada(s), %d mudança(s) de prioridade, %d de fase",
+             len(usadas), len(ev_usados), len(canc_aplicar), len(mudou_prior), len(mudou_fase))
     return resumo
 
 
@@ -449,11 +460,19 @@ def gravar_leiame(p: Path, r: dict, c: dict):
     L += [f"  - Frota {d['data'].get('frota')} | {dbr(d['data'].get('data'))} | {hfmt(d['data'].get('horimetro'))} h | "
           f"índice prévio {d['data'].get('indice_previa', '—')} | {d['data'].get('inspetor', '')} ({d['autor']}) | id {d['id']}"
           for d in r["novas"]] or ["  (nenhuma)"]
+    L += ["", f"GIRO / DESTRUIÇÃO LANÇADOS NO APP ({len(r.get('eventos', []))})"]
+    L += [f"  - Frota {e['data'].get('frota')} | {'GIRO' if e['data'].get('tipo') == 'GIRO' else 'DESTRUIÇÃO'} | "
+          f"{dbr(e['data'].get('data'))} | {hfmt(e['data'].get('horimetro'))} h | por {e['autor']}"
+          + (f" | obs: {e['data'].get('obs')}" if e['data'].get('obs') else "") + f" | id {e['id']}"
+          for e in r.get("eventos", [])] or ["  (nenhum)"]
     L += ["", f"INSPEÇÕES CANCELADAS APLICADAS ({len(r['canceladas'])})"]
     L += [f"  - Frota {x.get('frota')} | {dbr(x.get('data'))} | {hfmt(x.get('horimetro'))} h | "
           f"{'saiu do dashboard' if x.get('estava_no_dashboard') else 'não chegou ao dashboard'} | "
           f"por {x.get('cancelado_por')} em {str(x.get('cancelado_em', ''))[:16]} | motivo: {x.get('motivo_cancelamento')}"
           for x in r["canceladas"]] or ["  (nenhuma)"]
+    nome_fase = {"1": "1ª vida", "2": "2ª vida (girada)"}
+    L += ["", f"FROTAS COM MUDANÇA DE FASE ({len(r.get('fases', []))})"]
+    L += [f"  - Frota {f}: {nome_fase.get(str(a), a or '—')} -> {nome_fase.get(str(n), n or '—')}" for f, a, n in r.get("fases", [])] or ["  (nenhuma)"]
     L += ["", f"FROTAS COM MUDANÇA DE PRIORIDADE ({len(r['prioridades'])})"]
     L += [f"  - Frota {f}: {a or '—'} -> {n or '—'}" for f, a, n in r["prioridades"]] or ["  (nenhuma)"]
     if r.get("nao_mescladas"):

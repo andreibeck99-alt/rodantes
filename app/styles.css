@@ -156,6 +156,12 @@ legend { font-weight: 900; font-size: 1.1rem; padding: 0 6px; }
 
 .obs-elevador { margin: 12px 0 0; }
 
+/* Giro / destruição */
+.btn.evento { border-color: var(--amarelo); border-width: 4px; }
+#form-evento .opcoes span { flex-direction: column; min-height: 72px; line-height: 1.15; text-align: center; }
+#form-evento .opcoes small { font-weight: 600; font-size: .8rem; }
+.item.evento { border-left: 10px solid var(--amarelo); }
+
 /* Lista */
 .item { border: 2px solid var(--borda); border-radius: var(--raio); padding: 12px; margin-bottom: 10px; background: var(--superficie); }
 .item.cancelada { opacity: .85; border-style: dashed; }

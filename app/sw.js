@@ -1,6 +1,6 @@
 /* sw.js — precache do app (cache-first), limpeza de caches antigos e Background Sync. */
 'use strict';
-var VERSAO = 'v1.1.5';
+var VERSAO = 'v1.2.0';
 var CACHE = 'rodantes-' + VERSAO;
 var ARQUIVOS = [
   './',

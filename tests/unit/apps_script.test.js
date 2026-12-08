@@ -100,7 +100,7 @@ test('cancelamento só ADMIN, marcar, status e exportação no contrato do agent
   assert.equal(r.cancelamento.estava_no_dashboard, true);
   post(ctx, { op: 'cancelamento', token: AP, matricula: '900', cancelamento: c });   // idempotente
   const e = post(ctx, { op: 'exportar', token: AG });
-  assert.deepEqual(Object.keys(e).sort(), ['autorizados', 'cancelamentos', 'docs']);
+  assert.deepEqual(Object.keys(e).sort(), ['autorizados', 'cancelamentos', 'docs', 'eventos']);
   assert.deepEqual(Object.keys(e.cancelamentos), [chave]);
   assert.equal(e.docs[0].data.status, 'PROCESSADO');
   assert.deepEqual(Object.keys(e.docs[0]).sort(), ['autor', 'data', 'id']);
@@ -155,4 +155,29 @@ test('grava além das 1000 linhas iniciais da aba', () => {
     assert.equal(r.aceitos.length, 400);
   }
   assert.equal(abas.inspecoes.dados.length, 1201);    // cabeçalho + 1200
+});
+
+test('eventos de giro/destruição: valida, upsert por id, cancelamento só ADMIN, marcar e exportação', () => {
+  const { ctx, abas } = preparar();
+  post(ctx, { op: 'inspetor', token: AP, matricula: '900', inspetor: { matricula: '101', nome: 'I', perfil: 'INSPETOR', sal: 'a', pin_hash: hash('a', '1111'), ativo: true } });
+  const ev = (autor, tipo, ts) => { const id = `EV_9001_2026-11-20_${ts}`; return { id, autor, data: { id, tipo, frota: '9001', data: '2026-11-20', horimetro: 1500, obs: 'giro na oficina', criado_por: autor } }; };
+  for (let i = 0; i < 2; i++) {
+    const r = post(ctx, { op: 'eventos', token: AP, registros: [ev('101', 'GIRO', 1), ev('101', 'TROCA', 2), ev('555', 'GIRO', 3)] });
+    assert.deepEqual(r.aceitos, ['EV_9001_2026-11-20_1']);
+    assert.deepEqual(r.recusados.map((x) => x.motivo), ['tipo deve ser GIRO ou DESTRUICAO', 'inspetor não autorizado']);
+  }
+  assert.equal(abas.eventos.dados.length, 2);                     // cabeçalho + 1, sem duplicar
+  assert.equal(abas.eventos.dados[1][3], 'GIRO');                  // coluna tipo visível na planilha
+  assert.equal(abas.eventos.dados[1][6], 'giro na oficina');      // coluna obs visível na planilha
+  const id = 'EV_9001_2026-11-20_1', chave = '101__' + id;
+  assert.equal(post(ctx, { op: 'cancelamento', token: AP, matricula: '101', cancelamento: { autor: '101', id, cancelado_por: '101', motivo_cancelamento: 'lançado errado' } }).ok, false);
+  post(ctx, { op: 'marcar', token: AG, processados: [{ id, processado_em: '2026-11-21T00:00:00Z' }], cancelamentos_ok: [] });
+  const c = post(ctx, { op: 'cancelamento', token: AP, matricula: '900', cancelamento: { autor: '101', id, cancelado_por: '900', motivo_cancelamento: 'lançado errado' } });
+  assert.equal(c.cancelamento.estava_no_dashboard, true);
+  const e = post(ctx, { op: 'exportar', token: AG });
+  assert.equal(e.eventos.length, 1);
+  assert.equal(e.eventos[0].data.status, 'PROCESSADO');
+  assert.ok(e.cancelamentos[chave]);
+  assert.equal(post(ctx, { op: 'status', token: AP, ids: [id], chaves: [] }).inspecoes[id].status, 'PROCESSADO');
+  assert.equal(post(ctx, { op: 'listar', token: AP, matricula: '900' }).eventos[0].status, 'PROCESSADO');
 });

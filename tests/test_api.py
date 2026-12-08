@@ -125,3 +125,24 @@ def test_publicar_frotas_e_cadastro(cli):
 def test_listar_admin(cli):
     assert cli.get("/api/inspecoes?matricula=101", headers=AP).status_code == 403
     assert cli.get("/api/inspecoes?matricula=900", headers=AP).json()["ok"]
+
+
+def test_eventos_giro_destruicao(cli):
+    cli.post("/api/inspetores", headers=AP, json={"matricula": "900", "inspetor": inspetor("101")})
+
+    def ev(autor="101", tipo="DESTRUICAO", ts=1):
+        i = f"EV_9001_2026-11-20_{ts}"
+        return {"id": i, "autor": autor, "data": {"id": i, "tipo": tipo, "frota": "9001", "data": "2026-11-20",
+                                                    "horimetro": 2500.0, "obs": "corrente nova", "criado_por": autor}}
+    for _ in range(2):
+        r = cli.post("/api/eventos", headers=AP, json={"registros": [ev(), ev(tipo="X", ts=2), ev(autor="555", ts=3)]}).json()
+        assert r["aceitos"] == ["EV_9001_2026-11-20_1"] and len(r["recusados"]) == 2
+    e = cli.get("/api/exportar", headers=AG).json()
+    assert [x["id"] for x in e["eventos"]] == ["EV_9001_2026-11-20_1"] and e["eventos"][0]["data"]["tipo"] == "DESTRUICAO"
+    rid = "EV_9001_2026-11-20_1"
+    assert cli.post("/api/marcar", headers=AG, json={"processados": [{"id": rid, "processado_em": "2026-11-21T00:00:00Z"}], "cancelamentos_ok": []}).json()["inspecoes"] == 1
+    assert cli.post("/api/status", headers=AP, json={"ids": [rid], "chaves": []}).json()["inspecoes"][rid]["status"] == "PROCESSADO"
+    c = cli.post("/api/cancelamentos", headers=AP, json={"matricula": "900", "cancelamento": {
+        "autor": "101", "id": rid, "cancelado_por": "900", "motivo_cancelamento": "lançado errado"}}).json()
+    assert c["cancelamento"]["estava_no_dashboard"] is True and c["cancelamento"]["frota"] == "9001"
+    assert cli.get("/api/inspecoes?matricula=900", headers=AP).json()["eventos"][0]["status"] == "PROCESSADO"

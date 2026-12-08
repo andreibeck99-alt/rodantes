@@ -408,19 +408,24 @@ def consolidar_eventos(ev_i, ev_o, achados, tem_os, inicio_os=None):
     usados = set()
     if ev_o is not None and len(ev_o):
         for j, o in ev_o.iterrows():
-            cand = ev_i[(ev_i["frota"] == o["frota"]) & (ev_i["tipo"] == o["tipo"]) &
-                        (ev_i["data_ant"] - pd.Timedelta(days=7) <= o["data"]) & (o["data"] <= ev_i["data_det"] + pd.Timedelta(days=7))]
+            fonte_o = o.get("fonte") or "OS"
+            if "data_ant" in ev_i.columns and len(ev_i):
+                cand = ev_i[(ev_i["frota"] == o["frota"]) & (ev_i["tipo"] == o["tipo"]) &
+                            (ev_i["data_ant"] - pd.Timedelta(days=7) <= o["data"]) & (o["data"] <= ev_i["data_det"] + pd.Timedelta(days=7))]
+            else:
+                cand = ev_i.iloc[0:0]
             if len(cand):
                 k = cand.index[0]
-                ev_i.at[k, "fonte"] = "OS+INSPECAO"
+                ev_i.at[k, "fonte"] = f"{fonte_o}+INSPECAO"
                 ev_i.at[k, "os"] = o["os"]
                 ev_i.at[k, "data"] = o["data"]
                 ev_i.at[k, "horimetro"] = o["horimetro"]
                 ev_i.at[k, "janela_h"] = 0
                 usados.add(j)
             else:
+                origem = "Lançamento no app" if fonte_o == "APP" else "OS"
                 achados.append(("2-Zerar/OS", "ALERTA", o["frota"], o["os"],
-                                f"OS zera {o['tipo']} em {o['data']:%d/%m/%Y} sem confirmação nas inspeções (aguardar próxima inspeção ou revisar)"))
+                                f"{origem} zera {o['tipo']} em {o['data']:%d/%m/%Y} sem confirmação nas inspeções (aguardar próxima inspeção ou revisar)"))
         novos = ev_o.drop(index=list(usados))
         if len(novos):
             ev_i = pd.concat([ev_i, novos], ignore_index=True)
@@ -915,10 +920,61 @@ def mesclar_base_app(base, novo):
         else:
             docs[k] = d
     canc = {**base.get("cancelamentos", {}), **novo.get("cancelamentos", {})}
+    # eventos de giro/destruicao lancados no app: mesma regra (chave autor+id, nada some)
+    evs = {f"{e.get('autor')}__{e.get('id')}": e for e in base.get("eventos", [])}
+    for e in novo.get("eventos", []):
+        k = f"{e.get('autor')}__{e.get('id')}"
+        if k in evs:
+            evs[k]["data"] = {**evs[k].get("data", {}), **e.get("data", {})}
+        else:
+            evs[k] = e
     return {"atualizado_em": dt.datetime.now().isoformat(timespec="seconds"),
             "autorizados": novo.get("autorizados", base.get("autorizados")),
             "docs": sorted(docs.values(), key=lambda d: str(d.get("data", {}).get("criado_em", ""))),
-            "cancelamentos": canc}
+            "cancelamentos": canc,
+            "eventos": sorted(evs.values(), key=lambda e: str(e.get("data", {}).get("criado_em", "")))}
+
+
+def eventos_app(d, caminho, achados):
+    """Eventos de GIRO / DESTRUICAO lancados pela equipe de rodantes no app (lista `eventos` da base).
+    Entram como as OS: casam com o evento detectado na inspecao (janela de 7 dias) ou valem sozinhos.
+    Cancelados (cancelamentos/, chave autor__id) e de autor fora de `autorizados` nao entram."""
+    if not caminho or not os.path.exists(caminho):
+        return pd.DataFrame()
+    bruto = json.load(open(caminho, encoding="utf-8"))
+    if not isinstance(bruto, dict) or not bruto.get("eventos"):
+        return pd.DataFrame()
+    autorizados, canc = bruto.get("autorizados"), bruto.get("cancelamentos") or {}
+    ev, n_canc = [], 0
+    for e in bruto["eventos"]:
+        x, autor, eid = e.get("data", {}), e.get("autor"), e.get("id")
+        if autorizados is not None and autor not in autorizados:
+            continue
+        if canc.get(f"{autor}__{eid}") or str(x.get("status", "")).upper() == "CANCELADA":
+            n_canc += 1
+            continue
+        tipo = str(x.get("tipo", "")).upper().replace("Ç", "C").replace("Ã", "A")
+        frota = str(x.get("frota", "")).strip()
+        frota = frota[:-2] if frota.endswith(".0") else frota
+        data, h = pd.to_datetime(x.get("data"), errors="coerce"), num(x.get("horimetro"))
+        if tipo not in ("GIRO", "DESTRUICAO") or pd.isna(data) or pd.isna(h):
+            achados.append(("2-Zerar/OS", "ALERTA", frota, eid, "Evento do app incompleto (tipo, data ou horímetro) – ignorado"))
+            continue
+        g = d[d["frota"] == frota].sort_values("data")
+        if g.empty:
+            achados.append(("2-Zerar/OS", "ALERTA", frota, eid, f"Evento {tipo} do app para frota sem inspeções – ignorado"))
+            continue
+        antes = g[g["data"] <= data]
+        ref = antes.iloc[-1] if len(antes) else g.iloc[0]
+        # o app recebe o horimetro do PAINEL; aplica o mesmo ajuste de zeramento das inspecoes da frota
+        h_corr = h + (ref["offset_h"] if pd.notna(ref.get("offset_h")) else 0.0)
+        u = g.iloc[-1]
+        ev.append(dict(frota=frota, tipo=tipo, fonte="APP", data=data, horimetro=h_corr, h_fonte="APP", os=f"APP:{eid}",
+                       materiais="", obs=x.get("obs", ""), frente=u["frente_curta"], unidade=u["unidade"], modelo=u["modelo"]))
+    if ev or n_canc:
+        achados.append(("2-Zerar/OS", "INFO", "APP", "", f"{len(ev)} evento(s) de giro/destruição lançado(s) no app incorporado(s)"
+                        + (f"; {n_canc} cancelado(s) ignorado(s)" if n_canc else "")))
+    return pd.DataFrame(ev)
 
 
 def executar(laudo, entradas=None, saida="saida", app=None):
@@ -945,6 +1001,9 @@ def executar(laudo, entradas=None, saida="saida", app=None):
     sol = ler_tabela_opcional(entradas, "solicitado_atendido")
     ev_i = detectar_eventos_inspecao(d, achados)
     ev_o = eventos_os(d, materiais, os_df, sol, achados)
+    ev_app = eventos_app(d, app, achados)
+    if len(ev_app):
+        ev_o = pd.concat([x for x in (ev_o, ev_app) if len(x)], ignore_index=True)
     tem_os = os_df is not None and not os_df.empty
     inicio_os = pd.to_datetime(os_df["DATA"], dayfirst=True, errors="coerce").min() if tem_os else None
     ev = consolidar_eventos(ev_i, ev_o, achados, tem_os=tem_os, inicio_os=inicio_os)

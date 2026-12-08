@@ -126,7 +126,7 @@ def test_sincronizar_ponta_a_ponta(servidor, tmp_path, monkeypatch, backend):
 
     # 1. leitura.json no contrato
     leitura = json.loads((ag / "leitura.json").read_text(encoding="utf-8"))
-    assert set(leitura) == {"autorizados", "docs", "cancelamentos"}
+    assert set(leitura) == {"autorizados", "docs", "cancelamentos", "eventos"}   # eventos: giro/destruição do app
     assert leitura["docs"][0].keys() == {"id", "autor", "data"}
     # 2. base gerada com as 3 inspeções
     base = json.loads((ag / "base_inspecoes_app.json").read_text(encoding="utf-8"))

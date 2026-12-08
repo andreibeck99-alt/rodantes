@@ -40,6 +40,7 @@ test.before(async () => {
   const app = path.join(RAIZ, 'server', 'api', 'app.py');
   execFileSync(PY, [app, 'criar-admin', '--matricula', '900', '--nome', 'Responsável Teste', '--pin', PIN_ADMIN], { env });
   execFileSync(PY, [app, 'criar-admin', '--matricula', '101', '--nome', 'Inspetor Teste', '--perfil', 'INSPETOR', '--pin', PIN_INSP], { env });
+  execFileSync(PY, [app, 'criar-admin', '--matricula', '102', '--nome', 'Rodantes Teste', '--perfil', 'INSPETOR', '--pin', PIN_INSP], { env });
   execFileSync(PY, [app, 'importar-frotas', path.join(RAIZ, 'server', 'exemplo_frotas.json')], { env });
   procs.push(spawn(PY, [app, 'servir', '--port', String(PORTA_API)], { env, stdio: 'ignore' }));
   // servidor que imita o Cloudflare Pages (redireciona index.html -> /), onde o app é publicado
@@ -250,4 +251,70 @@ test('inspetor não autorizado é bloqueado', async () => {
   await esperaTexto(page, '#msg-login', /desativado/);
   await admin.ctx.close();
   await ctx.close();
+});
+
+test('equipe de rodantes lança GIRO offline; envia, ficha já abre girada e ADMIN cancela', async () => {
+  const { ctx, page } = await aparelho('102', PIN_INSP);   // 101 é desativado no teste anterior
+  await ctx.setOffline(true);
+  await page.evaluate(() => window.dispatchEvent(new Event('offline')));
+  await page.click('#btn-evento');
+  await page.waitForSelector('#tela-evento:not([hidden])');
+  // sem tipo: bloqueia
+  await page.selectOption('#e-frota', '9501');
+  await page.fill('#e-horimetro', '1.300');      // ponto de milhar = 1300 h
+  await page.click('#btn-salvar-evento');
+  await esperaTexto(page, '#modal-corpo', /GIRO ou DESTRUIÇÃO/);
+  await page.click('#modal-botoes .primario');
+  await page.check('#form-evento input[value="GIRO"]', { force: true });
+  await esperaTexto(page, '#e-info', /1ª vida/);
+  await page.fill('#e-obs', 'OS 123 – giro na oficina (teste)');
+  await page.click('#btn-salvar-evento');
+  await esperaTexto(page, '#modal-titulo', /Confirmar lançamento/);
+  await page.click('#modal-botoes .primario');
+  await page.waitForSelector('#tela-lista:not([hidden])');
+  const item = page.locator('.item.evento').first();
+  await item.locator('.status.local').waitFor();
+  assert.match(await item.textContent(), /GIRO · Frota 9501/);
+  const id = await item.getAttribute('data-id');
+  assert.match(id, /^EV_9501_\d{4}-\d{2}-\d{2}_\d+$/);
+
+  // a ficha da 9501 já abre como girada (2ª vida), antes do agente rodar
+  await page.click('#tela-lista [data-ir="inicio"]');
+  await page.click('[data-ir="ficha"]');
+  await page.selectOption('#c-frota', '9501');
+  await page.waitForFunction(() => document.querySelector('input[name="girada"][value="SIM"]').checked);
+  await page.click('#tela-ficha [data-ir="inicio"]');
+
+  // volta a internet: envia, sem duplicar
+  await ctx.setOffline(false);
+  await page.evaluate(() => window.dispatchEvent(new Event('online')));
+  await page.click('[data-ir="lista"]');
+  await page.locator(`.item[data-id="${id}"] .status.enviada`).waitFor({ timeout: 20000 });
+  await page.evaluate(() => Promise.all([Sync.executar('a'), Sync.executar('b')]));
+  let e = await api('/api/exportar');
+  assert.equal(e.eventos.filter((x) => x.id === id).length, 1);
+  const ev = e.eventos.find((x) => x.id === id);
+  assert.equal(ev.autor, '102');
+  assert.equal(ev.data.tipo, 'GIRO');
+  assert.equal(ev.data.horimetro, 1300);
+  assert.equal(ev.data.obs, 'OS 123 – giro na oficina (teste)');
+  assert.equal(await page.locator(`.item[data-id="${id}"] .btn-cancelar`).count(), 0, 'inspetor não cancela');
+  await ctx.close();
+
+  // ADMIN baixa do servidor e cancela o lançamento
+  const adm = await aparelho('900', PIN_ADMIN);
+  await adm.page.click('[data-ir="lista"]');
+  await adm.page.click('#btn-baixar-todas');
+  const it = adm.page.locator(`.item[data-id="${id}"]`);
+  await it.locator('.btn-cancelar').click();
+  await esperaTexto(adm.page, '#modal-titulo', /Cancelar lançamento/);
+  await adm.page.fill('#motivo-cancel', 'frota errada');
+  await adm.page.click('#modal-botoes .perigo');
+  await it.locator('.status.cancelada').waitFor();
+  const chave = `102__${id}`;
+  for (let i = 0; i < 50 && !(await api('/api/exportar')).cancelamentos[chave]; i++) await new Promise((r) => setTimeout(r, 200));
+  e = await api('/api/exportar');
+  assert.equal(e.cancelamentos[chave].motivo_cancelamento, 'frota errada');
+  assert.equal(e.cancelamentos[chave].frota, '9501');
+  await adm.ctx.close();
 });

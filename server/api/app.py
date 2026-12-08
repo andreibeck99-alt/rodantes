@@ -54,6 +54,9 @@ CREATE TABLE IF NOT EXISTS inspetores (
 CREATE TABLE IF NOT EXISTS inspecoes (
   id TEXT PRIMARY KEY, autor TEXT NOT NULL, frota TEXT, data TEXT, status TEXT NOT NULL DEFAULT 'PENDENTE',
   recebido_em TEXT NOT NULL, processado_em TEXT, aparelho TEXT, json TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS eventos (
+  id TEXT PRIMARY KEY, autor TEXT NOT NULL, frota TEXT, tipo TEXT, data TEXT, status TEXT NOT NULL DEFAULT 'PENDENTE',
+  recebido_em TEXT NOT NULL, processado_em TEXT, aparelho TEXT, json TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS cancelamentos (
   chave TEXT PRIMARY KEY, id TEXT NOT NULL, autor TEXT NOT NULL, sync TEXT NOT NULL DEFAULT 'PENDENTE',
   recebido_em TEXT NOT NULL, json TEXT NOT NULL);
@@ -179,6 +182,37 @@ def validar_inspecao(reg: dict) -> str | None:
     return None
 
 
+TIPOS_EVENTO = ("GIRO", "DESTRUICAO")
+
+
+def validar_evento(reg: dict) -> str | None:
+    """Lançamento de giro/destruição feito pela equipe de rodantes. Motivo da recusa ou None."""
+    if not isinstance(reg, dict):
+        return "registro inválido"
+    rid, autor, d = reg.get("id"), reg.get("autor"), reg.get("data")
+    if not isinstance(rid, str) or not rid or len(rid) > 120:
+        return "id inválido"
+    if not isinstance(d, dict):
+        return "evento sem dados"
+    if d.get("id") not in (None, rid):
+        return "id do evento diferente do id do registro"
+    if str(d.get("criado_por", autor)) != str(autor):
+        return "criado_por diferente do autor"
+    if d.get("tipo") not in TIPOS_EVENTO:
+        return "tipo deve ser GIRO ou DESTRUICAO"
+    if not d.get("frota"):
+        return "falta frota"
+    if not isinstance(d.get("data"), str) or not RE_DATA.match(d["data"]):
+        return "data inválida"
+    if not isinstance(d.get("horimetro"), (int, float)) or isinstance(d.get("horimetro"), bool):
+        return "horímetro inválido"
+    if not rid.startswith(f"EV_{d['frota']}_{d['data']}_"):
+        return "id fora do padrão EV_<frota>_<data>_<timestamp>"
+    if len(json.dumps(d)) > 10000:
+        return "evento grande demais"
+    return None
+
+
 def cadastro(con) -> dict:
     frotas = [dict(r) for r in con.execute("SELECT frota, modelo, unidade, frente, ult_horimetro, ult_data, fase, prioridade FROM frotas ORDER BY frota")]
     frentes = sorted({str(f["frente"]) for f in frotas if f.get("frente")})
@@ -192,17 +226,22 @@ def cadastro(con) -> dict:
             "atualizado_em": meta["valor"] if meta else None}
 
 
-def gravar_inspecoes(con, registros: list, aparelho: str = "") -> dict:
+def gravar_eventos(con, registros: list, aparelho: str = "") -> dict:
+    return gravar_inspecoes(con, registros, aparelho, tabela="eventos")
+
+
+def gravar_inspecoes(con, registros: list, aparelho: str = "", tabela: str = "inspecoes") -> dict:
     aceitos, recusados = [], []
+    validar = validar_evento if tabela == "eventos" else validar_inspecao
     for reg in registros[:MAX_LOTE]:
         rid = reg.get("id") if isinstance(reg, dict) else None
-        motivo = validar_inspecao(reg)
+        motivo = validar(reg)
         if not motivo and not inspetor_ativo(con, reg.get("autor")):
             motivo = "inspetor não autorizado"
         if motivo:
             recusados.append({"id": rid, "motivo": motivo})
             continue
-        existe = con.execute("SELECT autor FROM inspecoes WHERE id=?", (rid,)).fetchone()
+        existe = con.execute(f"SELECT autor FROM {tabela} WHERE id=?", (rid,)).fetchone()
         if existe:   # upsert idempotente: inspeção é imutável, reenvio só confirma
             if existe["autor"] != reg["autor"]:
                 recusados.append({"id": rid, "motivo": "id já usado por outro autor"})
@@ -212,10 +251,16 @@ def gravar_inspecoes(con, registros: list, aparelho: str = "") -> dict:
         d = dict(reg["data"])
         d["id"] = rid
         d["status"] = "PENDENTE"
-        con.execute(
-            "INSERT INTO inspecoes (id, autor, frota, data, status, recebido_em, aparelho, json) VALUES (?,?,?,?,?,?,?,?)",
-            (rid, str(reg["autor"]), str(d["frota"]), d["data"], "PENDENTE", agora(), aparelho, json.dumps(d, ensure_ascii=False)),
-        )
+        if tabela == "eventos":
+            con.execute(
+                "INSERT INTO eventos (id, autor, frota, tipo, data, status, recebido_em, aparelho, json) VALUES (?,?,?,?,?,?,?,?,?)",
+                (rid, str(reg["autor"]), str(d["frota"]), d["tipo"], d["data"], "PENDENTE", agora(), aparelho, json.dumps(d, ensure_ascii=False)),
+            )
+        else:
+            con.execute(
+                "INSERT INTO inspecoes (id, autor, frota, data, status, recebido_em, aparelho, json) VALUES (?,?,?,?,?,?,?,?)",
+                (rid, str(reg["autor"]), str(d["frota"]), d["data"], "PENDENTE", agora(), aparelho, json.dumps(d, ensure_ascii=False)),
+            )
         aceitos.append(rid)
     return {"ok": True, "aceitos": aceitos, "recusados": recusados}
 
@@ -236,7 +281,8 @@ def gravar_cancelamento(con, matricula: str, c: dict) -> dict:
     existente = con.execute("SELECT json FROM cancelamentos WHERE chave=?", (chave,)).fetchone()
     if existente:
         return {"ok": True, "chave": chave, "cancelamento": json.loads(existente["json"])}
-    insp = con.execute("SELECT status, json FROM inspecoes WHERE id=?", (rid,)).fetchone()
+    insp = (con.execute("SELECT status, json FROM inspecoes WHERE id=?", (rid,)).fetchone()
+            or con.execute("SELECT status, json FROM eventos WHERE id=?", (rid,)).fetchone())
     no_dash = bool(insp and insp["status"] == "PROCESSADO")
     d = json.loads(insp["json"]) if insp else {}
     reg = {
@@ -281,7 +327,8 @@ def gravar_inspetor(con, matricula: str, i: dict) -> dict:
 def status(con, ids: list, chaves: list) -> dict:
     out_i, out_c = {}, {}
     for rid in list(ids or [])[:2000]:
-        r = con.execute("SELECT status, processado_em FROM inspecoes WHERE id=?", (str(rid),)).fetchone()
+        r = (con.execute("SELECT status, processado_em FROM inspecoes WHERE id=?", (str(rid),)).fetchone()
+             or con.execute("SELECT status, processado_em FROM eventos WHERE id=?", (str(rid),)).fetchone())
         if r:
             out_i[rid] = {"status": r["status"], "processado_em": r["processado_em"]}
     for k in list(chaves or [])[:2000]:
@@ -309,14 +356,22 @@ def exportar(con) -> dict:
         c = json.loads(r["json"])
         c["sync"] = r["sync"]
         canc[r["chave"]] = c
-    return {"autorizados": autorizados, "docs": docs, "cancelamentos": canc}
+    eventos = []
+    for r in con.execute("SELECT id, autor, status, processado_em, json FROM eventos ORDER BY recebido_em, id"):
+        d = json.loads(r["json"])
+        d["status"] = r["status"]
+        if r["processado_em"]:
+            d["processado_em"] = r["processado_em"]
+        eventos.append({"id": r["id"], "autor": r["autor"], "data": d})
+    return {"autorizados": autorizados, "docs": docs, "cancelamentos": canc, "eventos": eventos}
 
 
 def listar_admin(con, matricula: str) -> dict:
     exige_admin(con, matricula)
     e = exportar(con)
     return {"ok": True, "docs": [{**d, "status": d["data"].get("status"), "processado_em": d["data"].get("processado_em")} for d in e["docs"]],
-            "cancelamentos": e["cancelamentos"]}
+            "cancelamentos": e["cancelamentos"],
+            "eventos": [{**x, "status": x["data"].get("status"), "processado_em": x["data"].get("processado_em")} for x in e["eventos"]]}
 
 
 def marcar(con, processados: list, cancelamentos_ok: list) -> dict:
@@ -324,14 +379,16 @@ def marcar(con, processados: list, cancelamentos_ok: list) -> dict:
     for p in processados or []:
         rid = p.get("id") if isinstance(p, dict) else p
         quando = (p.get("processado_em") if isinstance(p, dict) else None) or agora()
-        r = con.execute("SELECT json FROM inspecoes WHERE id=?", (str(rid),)).fetchone()
-        if not r:
-            continue
-        d = json.loads(r["json"])
-        d["status"], d["processado_em"] = "PROCESSADO", quando
-        con.execute("UPDATE inspecoes SET status='PROCESSADO', processado_em=?, json=? WHERE id=?",
-                    (quando, json.dumps(d, ensure_ascii=False), str(rid)))
-        n_i += 1
+        for tabela in ("inspecoes", "eventos"):
+            r = con.execute(f"SELECT json FROM {tabela} WHERE id=?", (str(rid),)).fetchone()
+            if not r:
+                continue
+            d = json.loads(r["json"])
+            d["status"], d["processado_em"] = "PROCESSADO", quando
+            con.execute(f"UPDATE {tabela} SET status='PROCESSADO', processado_em=?, json=? WHERE id=?",
+                        (quando, json.dumps(d, ensure_ascii=False), str(rid)))
+            n_i += 1
+            break
     for k in cancelamentos_ok or []:
         r = con.execute("SELECT json FROM cancelamentos WHERE chave=?", (str(k),)).fetchone()
         if not r:
@@ -400,6 +457,15 @@ def criar_app() -> FastAPI:
             raise HTTPException(400, "registros ausentes")
         with transacao() as con:
             return gravar_inspecoes(con, regs, (x_aparelho or "")[:60])
+
+    @app.post("/api/eventos")
+    async def post_eventos(req: Request, _tk: str = Depends(exige_aparelho), x_aparelho: str | None = Header(default=None)):
+        d = await corpo(req)
+        regs = d.get("registros")
+        if not isinstance(regs, list):
+            raise HTTPException(400, "registros ausentes")
+        with transacao() as con:
+            return gravar_eventos(con, regs, (x_aparelho or "")[:60])
 
     @app.post("/api/cancelamentos")
     async def post_cancelamento(req: Request, _tk: str = Depends(exige_aparelho)):

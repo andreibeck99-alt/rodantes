@@ -1,7 +1,7 @@
 /* app.js — telas e fluxo do PWA "Inspeção de Rodantes". */
 (function () {
   'use strict';
-  var VERSAO_APP = 'v1.1.5';   // manter igual a VERSAO em sw.js
+  var VERSAO_APP = 'v1.2.0';   // manter igual a VERSAO em sw.js
   var ITM = window.ITM, DB = window.DB, Sync = window.Sync, Auth = window.Auth, V = window.Validacao, Adaptadores = window.Adaptadores;
 
   var $ = function (s, el) { return (el || document).querySelector(s); };
@@ -139,6 +139,109 @@
     });
   }
 
+  /**
+   * Fase atual da frota ('1' ou '2'): a do cadastro, corrigida pelo último lançamento de giro/destruição
+   * feito neste aparelho (não cancelado) com data igual ou posterior à última inspeção do cadastro.
+   */
+  function faseAtual(codigo) {
+    var f = frotaPor(codigo);
+    var fase = f && String(f.fase) === '2' ? '2' : '1';
+    var desde = f && (f.ult_data || f.data) ? String(f.ult_data || f.data).slice(0, 10) : '';
+    return Promise.all([DB.todos('eventos'), DB.todos('cancelamentos')]).then(function (r) {
+      var canc = {}; r[1].forEach(function (c) { canc[c.id] = true; });
+      var evs = r[0].filter(function (e) {
+        return String(e.data.frota) === String(codigo) && !canc[e.id] && e.estado !== 'RECUSADA' && e.estado !== 'PROCESSADA' && e.data.data >= desde;
+      }).sort(function (a, b) { return (a.data.data + a.data.criado_em).localeCompare(b.data.data + b.data.criado_em); });
+      if (evs.length) fase = evs[evs.length - 1].data.tipo === 'GIRO' ? '2' : '1';
+      return fase;
+    });
+  }
+
+  function opcoesFrotaHtml() {
+    var grupos = {};
+    estado.frotas.forEach(function (f) { var u = f.unidade || 'Sem unidade'; (grupos[u] = grupos[u] || []).push(f); });
+    return '<option value="">— escolha —</option>' + Object.keys(grupos).sort().map(function (u) {
+      return '<optgroup label="' + esc(u) + '">' + grupos[u].sort(function (a, b) {
+        return String(a.frota).localeCompare(String(b.frota), 'pt-BR', { numeric: true });
+      }).map(function (f) { return '<option value="' + esc(f.frota) + '">' + esc(f.frota) + ' · ' + esc(f.modelo) + '</option>'; }).join('') + '</optgroup>';
+    }).join('');
+  }
+
+  /* ---------------- lançamento de giro / destruição ---------------- */
+  function telaEvento() {
+    mostrar('evento');
+    return carregarCadastro().then(function () {
+      var f = $('#form-evento');
+      f.reset();
+      f.elements.frota.innerHTML = opcoesFrotaHtml();
+      f.elements.data.value = hoje(); f.elements.data.max = hoje();
+      $('#e-info').textContent = '';
+      $$('#form-evento .invalido').forEach(function (el) { el.classList.remove('invalido'); });
+    });
+  }
+
+  function infoEvento() {
+    var cod = $('#e-frota').value, f = frotaPor(cod), info = $('#e-info');
+    if (!f) { info.textContent = ''; return; }
+    Promise.all([faseAtual(cod), ultimaInspecao(cod)]).then(function (r) {
+      info.textContent = f.modelo + ' · ' + (f.unidade || '—') + ' · agora: ' + (r[0] === '2' ? '2ª vida (girada)' : '1ª vida') +
+        ' · última inspeção: ' + (r[1] ? V.dataBR(r[1].data) + ', ' + fmt(r[1].horimetro) + ' h' : 'sem registro');
+    });
+  }
+
+  function onSalvarEvento(ev) {
+    ev.preventDefault();
+    var f = ev.target, btn = $('#btn-salvar-evento');
+    if (btn.disabled) return;
+    var t = f.querySelector('input[name="tipo"]:checked');
+    var v = { tipo: t ? t.value : '', frota: f.elements.frota.value, data: f.elements.data.value, horimetro: f.elements.horimetro.value.trim(), obs: f.elements.obs.value.trim() };
+    var frota = frotaPor(v.frota);
+    $$('#form-evento .invalido').forEach(function (el) { el.classList.remove('invalido'); });
+    btn.disabled = true;
+    var liberar = function () { btn.disabled = false; };
+    Promise.all([faseAtual(v.frota), ultimaInspecao(v.frota)]).then(function (r) {
+      var res = V.validarEvento(v, { hoje: hoje(), fase: r[0], ultima: r[1] });
+      if (v.frota && !frota) res.erros.unshift({ campo: 'frota', msg: 'Frota fora do cadastro.' });
+      if (res.erros.length) {
+        res.erros.forEach(function (e) { var el = $('#e-' + e.campo); if (el) el.classList.add('invalido'); });
+        return modal('Corrija antes de salvar', '<ul>' + res.erros.map(function (e) { return '<li>' + esc(e.msg) + '</li>'; }).join('') + '</ul>',
+          [{ rotulo: 'Corrigir', valor: 'ok', classe: 'primario' }]);
+      }
+      var rotulo = v.tipo === 'GIRO' ? 'GIRO' : 'DESTRUIÇÃO';
+      var resumo = '<p><b>' + rotulo + '</b> · frota <b>' + esc(v.frota) + '</b> · ' + V.dataBR(v.data) + ' · ' + fmt(ITM.horimetro(v.horimetro)) + ' h</p>';
+      var pergunta = res.avisos.length
+        ? modal('Confira os avisos', resumo + '<ul id="lista-avisos-evento">' + res.avisos.map(function (a) { return '<li>' + esc(a.msg) + '</li>'; }).join('') + '</ul>',
+          [{ rotulo: 'Corrigir', valor: false, classe: 'secundario' }, { rotulo: 'Salvar mesmo assim', valor: true, classe: 'primario' }])
+        : modal('Confirmar lançamento', resumo + '<p>A fase da frota muda no dashboard na próxima atualização.</p>',
+          [{ rotulo: 'Voltar', valor: false, classe: 'secundario' }, { rotulo: 'Salvar', valor: true, classe: 'primario' }]);
+      return pergunta.then(function (ok) {
+        if (!ok) return;
+        return salvarEvento(v, frota, res.avisos.length).then(function (reg) {
+          toast(rotulo + ' da frota ' + reg.data.frota + ' guardado no aparelho.');
+          ir('lista');
+          pedirBackgroundSync().then(function () { return sincronizar('evento'); });
+        });
+      });
+    }).catch(function (e) { modal('Erro ao salvar', '<p>' + esc(e.message) + '</p>', [{ rotulo: 'OK', valor: 1, classe: 'primario' }]); })
+      .then(liberar, liberar);
+  }
+
+  function salvarEvento(v, frota, nAvisos) {
+    var s = estado.sessao, agoraIso = new Date().toISOString();
+    var id = 'EV_' + v.frota + '_' + v.data + '_' + Date.now();
+    var data = {
+      id: id, tipo: v.tipo, frota: v.frota, data: v.data, horimetro: ITM.horimetro(v.horimetro), obs: v.obs,
+      modelo: frota.modelo, unidade: frota.unidade || '', frente: frota.frente || '', avisos: nAvisos,
+      status: 'PENDENTE', criado_em: agoraIso, criado_por: s.matricula, criado_por_nome: s.nome, origem: 'PWA'
+    };
+    var reg = { id: id, autor: s.matricula, data: data, estado: 'LOCAL', criado_em: agoraIso };
+    var fila = { id: 'evento:' + id, tipo: 'evento', ref: id, tentativas: 0, criado_em: agoraIso };
+    return DB.inserirSeNovo('eventos', reg, [['fila_envio', fila]]).then(function (novo) {
+      if (!novo) throw new Error('Já existe um lançamento com este id.');
+      return atualizarFaixa().then(function () { return reg; });
+    });
+  }
+
   /* ---------------- navegação ---------------- */
   function telaAtual() { var t = $('.tela:not([hidden])'); return t ? t.id.replace('tela-', '') : ''; }
   function mostrar(nome) {
@@ -158,6 +261,7 @@
       if (!estado.sessao) { mostrar('login'); setTimeout(function () { $('#login-matricula').focus(); }, 50); return; }
       var admin = estado.sessao.perfil === 'ADMIN';
       if (alvo === 'ficha') return telaFicha();
+      if (alvo === 'evento') return telaEvento();
       if (alvo === 'lista') { estado.filtro = admin ? 'todas' : 'minhas'; return telaLista(); }
       if (alvo === 'lista-todas' && admin) { estado.filtro = 'todas'; return telaLista(); }
       if (alvo === 'admin' && admin) return telaAdmin();
@@ -347,6 +451,11 @@
     if (f) {
       var sim = String(f.fase) === '2';
       $$('input[name="girada"]').forEach(function (r) { r.checked = r.value === (sim ? 'SIM' : 'NÃO'); });
+      faseAtual(cod).then(function (fase) {   // giro/destruição lançado no aparelho e ainda não processado
+        if ($('#c-frota').value !== cod || fase === String(f.fase === '2' ? '2' : '1')) return;
+        $$('input[name="girada"]').forEach(function (r) { r.checked = r.value === (fase === '2' ? 'SIM' : 'NÃO'); });
+        atualizarPrevia();
+      });
     }
     var info = $('#info-frota');
     if (!f) { info.textContent = ''; }
@@ -374,7 +483,7 @@
       f.addEventListener('input', function (e) {
         var n = e.target.name;
         if (n && ITM.CAMPOS.indexOf(n) >= 0) { var fr = frotaPor(f.elements.frota.value); atualizarSelo(n, fr && fr.modelo); }
-        if (n === 'horimetro') e.target.classList.toggle('invalido', e.target.value.trim() !== '' && ITM.numero(e.target.value) === null);
+        if (n === 'horimetro') e.target.classList.toggle('invalido', e.target.value.trim() !== '' && ITM.horimetro(e.target.value) === null);
         atualizarPrevia();
       });
       f.addEventListener('change', function (e) { if (e.target.name === 'girada') atualizarPrevia(); });
@@ -421,7 +530,7 @@
     var id = v.frota + '_' + v.data + '_' + Date.now();
     var p = ITM.previa(frota.modelo, v, faseFicha(v));
     var data = {
-      id: id, frota: v.frota, data: v.data, horimetro: ITM.numero(v.horimetro),
+      id: id, frota: v.frota, data: v.data, horimetro: ITM.horimetro(v.horimetro),
       frente: v.frente, inspetor: v.inspetor || s.nome, girada: v.girada === 'SIM' ? 'SIM' : 'NÃO', obs: v.obs
     };
     ITM.CAMPOS.forEach(function (c) { data[c] = ITM.numero(v[c]); });
@@ -467,14 +576,26 @@
 
   function renderLista() {
     var s = estado.sessao, admin = s.perfil === 'ADMIN';
-    return Promise.all([DB.todos('inspecoes'), DB.todos('cancelamentos')]).then(function (r) {
+    return Promise.all([DB.todos('inspecoes'), DB.todos('cancelamentos'), DB.todos('eventos')]).then(function (r) {
       var canc = {}; r[1].forEach(function (c) { canc[c.id] = c; });
-      var itens = r[0].filter(function (i) { return estado.filtro === 'todas' && admin ? true : i.autor === s.matricula; })
+      r[2].forEach(function (e) { e._evento = true; });
+      var itens = r[0].concat(r[2]).filter(function (i) { return estado.filtro === 'todas' && admin ? true : i.autor === s.matricula; })
         .sort(function (a, b) { return String(b.data.criado_em || b.criado_em).localeCompare(String(a.data.criado_em || a.criado_em)); });
       var caixa = $('#lista');
-      if (!itens.length) { caixa.innerHTML = '<p class="vazio">Nenhuma inspeção neste aparelho.</p>'; return; }
+      if (!itens.length) { caixa.innerHTML = '<p class="vazio">Nenhum lançamento neste aparelho.</p>'; return; }
       caixa.innerHTML = itens.map(function (i) {
         var d = i.data, c = canc[i.id], st = statusDe(i, c);
+        if (i._evento) {
+          return '<article class="item evento ' + (c ? 'cancelada' : '') + '" data-id="' + esc(i.id) + '">' +
+            '<div class="linha1"><span>' + (d.tipo === 'GIRO' ? '⟲ GIRO' : '⟲ DESTRUIÇÃO') + ' · Frota ' + esc(d.frota) + '</span>' +
+              '<span class="status ' + st.classe + '">' + st.rotulo + '</span></div>' +
+            '<div class="linha2">' + V.dataBR(d.data) + ' · ' + fmt(d.horimetro) + ' h · ' + esc(d.criado_por_nome || d.criado_por) +
+              (d.avisos ? ' · ' + d.avisos + ' aviso(s)' : '') + '</div>' +
+            '<div class="linha2 status-extra">' + esc(st.extra) + '</div>' +
+            (d.obs ? '<div class="linha2">Obs.: ' + esc(d.obs) + '</div>' : '') +
+            (admin && !c && i.estado !== 'RECUSADA' ? '<button class="btn perigo pequeno btn-cancelar" type="button" data-id="' + esc(i.id) + '">Cancelar lançamento</button>' : '') +
+          '</article>';
+        }
         var medidas = ITM.CAMPOS.filter(function (k) { return d[k] !== null && d[k] !== undefined && d[k] !== ''; }).map(function (k) {
           var p = ITM.pctDesgaste(d.modelo, ITM.componenteDoCampo(k), d[k]);
           return '<dt>' + esc(ITM.rotuloCampo(k)) + '</dt><dd>' + fmt(d[k], 2) + ' mm' + (p !== null ? ' · ' + fmt(Math.round(p), 0) + '%' : '') + '</dd>';
@@ -501,15 +622,17 @@
   function cancelarInspecao(id) {
     var s = estado.sessao;
     if (!s || s.perfil !== 'ADMIN') return toast('Só o responsável (ADMIN) pode cancelar.');
-    DB.get('inspecoes', id).then(function (i) {
+    DB.get('inspecoes', id).then(function (i) { return i || DB.get('eventos', id); }).then(function (i) {
       if (!i) return;
-      var d = i.data;
-      return modal('Cancelar inspeção',
-        '<p>Frota <b>' + esc(d.frota) + '</b> · ' + V.dataBR(d.data) + ' · ' + fmt(d.horimetro) + ' h · ' + esc(d.inspetor) + '</p>' +
-        '<p>Nada é apagado: fica registrado quem cancelou, quando e o motivo.' + (i.estado === 'PROCESSADA' ? ' <b>Esta inspeção já está no dashboard e sai na próxima atualização.</b>' : '') + '</p>' +
+      var d = i.data, evento = id.indexOf('EV_') === 0;
+      var oque = evento ? (d.tipo === 'GIRO' ? 'lançamento de GIRO' : 'lançamento de DESTRUIÇÃO') : 'inspeção';
+      return modal(evento ? 'Cancelar lançamento' : 'Cancelar inspeção',
+        '<p>' + (evento ? '<b>' + (d.tipo === 'GIRO' ? 'GIRO' : 'DESTRUIÇÃO') + '</b> · ' : '') + 'Frota <b>' + esc(d.frota) + '</b> · ' + V.dataBR(d.data) + ' · ' +
+          fmt(d.horimetro) + ' h · ' + esc(d.inspetor || d.criado_por_nome || d.criado_por) + '</p>' +
+        '<p>Nada é apagado: fica registrado quem cancelou, quando e o motivo.' + (i.estado === 'PROCESSADA' ? ' <b>Este ' + oque + ' já está no dashboard e sai na próxima atualização.</b>' : '') + '</p>' +
         '<label>Motivo do cancelamento<textarea id="motivo-cancel" rows="3" required></textarea></label><p class="msg erro" id="msg-cancel"></p>',
         [{ rotulo: 'Voltar', valor: null, classe: 'secundario' },
-          { rotulo: 'Cancelar inspeção', classe: 'perigo', valor: 'sim', antes: function () {
+          { rotulo: evento ? 'Cancelar lançamento' : 'Cancelar inspeção', classe: 'perigo', valor: 'sim', antes: function () {
             var m = $('#motivo-cancel').value.trim();
             if (m.length < 5) { $('#msg-cancel').textContent = 'Escreva o motivo (mínimo 5 letras).'; return false; }
             cancelarInspecao.motivo = m;
@@ -523,7 +646,7 @@
         };
         var fila = { id: 'cancelamento:' + chave, tipo: 'cancelamento', ref: chave, tentativas: 0, criado_em: agora };
         return DB.inserirSeNovo('cancelamentos', c, [['fila_envio', fila]]).then(function () {
-          toast('Inspeção cancelada.');
+          toast(evento ? 'Lançamento cancelado.' : 'Inspeção cancelada.');
           return renderLista().then(atualizarFaixa).then(function () { pedirBackgroundSync(); return sincronizar('cancelamento'); });
         });
       });
@@ -538,18 +661,20 @@
       toast('Baixando do servidor…');
       return ad.listarInspecoes(s.matricula);
     }).then(function (r) {
-      var docs = r.docs || [], cancs = r.cancelamentos || {};
+      var docs = (r.docs || []).map(function (d) { d._store = 'inspecoes'; return d; })
+        .concat((r.eventos || []).map(function (d) { d._store = 'eventos'; return d; }));
+      var cancs = r.cancelamentos || {};
       var novos = 0;
       return docs.reduce(function (p, d) {
         return p.then(function () {
-          return DB.inserirSeNovo('inspecoes', { id: d.id, autor: d.autor, data: d.data, estado: d.status === 'PROCESSADO' ? 'PROCESSADA' : 'ENVIADA',
+          return DB.inserirSeNovo(d._store, { id: d.id, autor: d.autor, data: d.data, estado: d.status === 'PROCESSADO' ? 'PROCESSADA' : 'ENVIADA',
             processado_em: d.processado_em || null, criado_em: d.data && d.data.criado_em, _remota: true }).then(function (n) { if (n) novos++; });
         });
       }, Promise.resolve()).then(function () {
         return Object.keys(cancs).reduce(function (p, k) {
           return p.then(function () { return DB.inserirSeNovo('cancelamentos', Object.assign({ chave: k, _enviado_em: cancs[k].cancelado_em }, cancs[k])); });
         }, Promise.resolve());
-      }).then(function () { toast(novos + ' inspeção(ões) nova(s) do servidor.'); return renderLista(); });
+      }).then(function () { toast(novos + ' registro(s) novo(s) do servidor.'); return renderLista(); });
     }).catch(function (e) { toast('Falha: ' + e.message, 6000); });
   }
 
@@ -686,11 +811,14 @@
       if (!fila.length) return toast('A fila está vazia: nada para exportar.');
       var refsInsp = fila.filter(function (f) { return f.tipo === 'inspecao'; }).map(function (f) { return f.ref; });
       var refsCanc = fila.filter(function (f) { return f.tipo === 'cancelamento'; }).map(function (f) { return f.ref; });
+      var refsEv = fila.filter(function (f) { return f.tipo === 'evento'; }).map(function (f) { return f.ref; });
       return Promise.all([Promise.all(refsInsp.map(function (id) { return DB.get('inspecoes', id); })),
-        Promise.all(refsCanc.map(function (k) { return DB.get('cancelamentos', k); }))]).then(function (d) {
+        Promise.all(refsCanc.map(function (k) { return DB.get('cancelamentos', k); })),
+        Promise.all(refsEv.map(function (id) { return DB.get('eventos', id); }))]).then(function (d) {
         var pacote = {
           tipo: 'rodantes-fila', versao: 1, aparelho: r[1], exportado_em: new Date().toISOString(), exportado_por: estado.sessao.matricula,
           inspecoes: d[0].filter(Boolean).map(function (i) { return { id: i.id, autor: i.autor, data: i.data }; }),
+          eventos: d[2].filter(Boolean).map(function (i) { return { id: i.id, autor: i.autor, data: i.data }; }),
           cancelamentos: d[1].filter(Boolean).map(function (c) { var x = Object.assign({}, c); delete x._enviado_em; delete x._recusa; return x; }),
           inspetores: fila.filter(function (f) { return f.tipo === 'inspetor'; }).map(function (f) { return { inspetor: f.inspetor, por: f.por }; })
         };
@@ -720,7 +848,14 @@
             [['fila_envio', { id: 'inspecao:' + i.id, tipo: 'inspecao', ref: i.id, tentativas: 0, criado_em: agora }]])
             .then(function (n) { if (n) novos++; else repetidos++; });
         };
-      }).concat((p.cancelamentos || []).map(function (c) {
+      }).concat((p.eventos || []).map(function (i) {
+        return function () {
+          if (!i || !i.id || !i.data) return;
+          return DB.inserirSeNovo('eventos', { id: i.id, autor: i.autor, data: i.data, estado: 'LOCAL', criado_em: i.data.criado_em || agora, importada_em: agora },
+            [['fila_envio', { id: 'evento:' + i.id, tipo: 'evento', ref: i.id, tentativas: 0, criado_em: agora }]])
+            .then(function (n) { if (n) novos++; else repetidos++; });
+        };
+      })).concat((p.cancelamentos || []).map(function (c) {
         return function () {
           if (!c || !c.chave) return;
           return DB.inserirSeNovo('cancelamentos', c, [['fila_envio', { id: 'cancelamento:' + c.chave, tipo: 'cancelamento', ref: c.chave, tentativas: 0, criado_em: agora }]]);
@@ -756,6 +891,8 @@
   function ligarEventos() {
     $('#btn-tema').addEventListener('click', trocarTema);
     $('#form-setup').addEventListener('submit', onSetup);
+    $('#form-evento').addEventListener('submit', onSalvarEvento);
+    $('#e-frota').addEventListener('change', infoEvento);
     $('#form-login').addEventListener('submit', onLogin);
     $('#btn-ir-setup').addEventListener('click', function () {
       Auth.inspetores().then(function (l) {

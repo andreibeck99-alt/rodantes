@@ -26,7 +26,7 @@
     if (!ficha.data) erros.push({ campo: 'data', msg: 'Informe a data.' });
     else if (!/^\d{4}-\d{2}-\d{2}$/.test(ficha.data)) erros.push({ campo: 'data', msg: 'Data inválida.' });
     else if (ctx.hoje && ficha.data > ctx.hoje) erros.push({ campo: 'data', msg: 'Data futura não é permitida.' });
-    var h = ITM.numero(ficha.horimetro);
+    var h = ITM.horimetro(ficha.horimetro);
     if (ficha.horimetro === '' || ficha.horimetro === null || ficha.horimetro === undefined) erros.push({ campo: 'horimetro', msg: 'Informe o horímetro.' });
     else if (h === null || h < 0) erros.push({ campo: 'horimetro', msg: 'Horímetro inválido.' });
 
@@ -82,7 +82,41 @@
     return { erros: erros, avisos: avisos };
   }
 
-  var api = { validar: validar, diasEntre: diasEntre, fmt: fmt, dataBR: dataBR };
+  /**
+   * Lançamento de giro/destruição. ev: {tipo, frota, data, horimetro}; ctx: {hoje, ultima:{data, horimetro}|null, fase:'1'|'2'}
+   */
+  function validarEvento(ev, ctx) {
+    var erros = [], avisos = [];
+    if (ev.tipo !== 'GIRO' && ev.tipo !== 'DESTRUICAO') erros.push({ campo: 'tipo', msg: 'Escolha GIRO ou DESTRUIÇÃO.' });
+    if (!ev.frota) erros.push({ campo: 'frota', msg: 'Escolha a frota.' });
+    if (!ev.data || !/^\d{4}-\d{2}-\d{2}$/.test(ev.data)) erros.push({ campo: 'data', msg: 'Informe a data.' });
+    else if (ctx.hoje && ev.data > ctx.hoje) erros.push({ campo: 'data', msg: 'Data futura não é permitida.' });
+    var h = ITM.horimetro(ev.horimetro);
+    if (ev.horimetro === '' || ev.horimetro === null || ev.horimetro === undefined) erros.push({ campo: 'horimetro', msg: 'Informe o horímetro.' });
+    else if (h === null || h < 0) erros.push({ campo: 'horimetro', msg: 'Horímetro inválido.' });
+    if (erros.length) return { erros: erros, avisos: avisos };
+
+    if (ev.tipo === 'GIRO' && String(ctx.fase) === '2') {
+      avisos.push({ campo: 'tipo', msg: 'Esta frota já consta como girada (2ª vida). Confira se não é uma DESTRUIÇÃO (corrente nova).' });
+    }
+    if (ev.tipo === 'DESTRUICAO' && String(ctx.fase) !== '2') {
+      avisos.push({ campo: 'tipo', msg: 'Esta frota consta na 1ª vida: destruição sem giro registrado. Confirme se a corrente foi trocada antes do giro.' });
+    }
+    var u = ctx.ultima;
+    if (u) {
+      var uh = ITM.numero(u.horimetro);
+      if (u.data && ev.data < u.data) avisos.push({ campo: 'data', msg: 'Data anterior à última inspeção desta frota (' + dataBR(u.data) + ').' });
+      if (uh !== null && h < uh) {
+        avisos.push({ campo: 'horimetro', msg: 'Horímetro menor que o da última inspeção (' + fmt(uh) + ' h). Se foi zerado ou trocado, registre na observação.' });
+      } else if (uh !== null && u.data && ev.data >= u.data) {
+        var dias = diasEntre(u.data, ev.data), delta = h - uh, porDia = dias > 0 ? delta / dias : delta;
+        if (porDia > 24) avisos.push({ campo: 'horimetro', msg: 'Avanço de ' + fmt(delta) + ' h desde a última inspeção (' + fmt(porDia) + ' h/dia, máximo 24). Confira o horímetro.' });
+      }
+    }
+    return { erros: erros, avisos: avisos };
+  }
+
+  var api = { validar: validar, validarEvento: validarEvento, diasEntre: diasEntre, fmt: fmt, dataBR: dataBR };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   raiz.Validacao = api;
 })(typeof self !== 'undefined' ? self : this);

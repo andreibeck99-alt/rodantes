@@ -155,3 +155,16 @@ test('faixa mostrada na ficha = menor e maior medida da tabela oficial (0% e 100
   assert.deepEqual(ITM.faixaTabela('CH950', 'guia'), { min: 22.0, max: 30.0 });   // profundidade: cresce com o desgaste
   assert.equal(ITM.faixaTabela('CH950', 'passo'), null);                           // CH950 sem tabela de passo
 });
+
+test('horímetro aceita ponto de milhar; medidas em mm não mudam', () => {
+  assert.equal(ITM.horimetro('17.740'), 17740);
+  assert.equal(ITM.horimetro('1.050'), 1050);
+  assert.equal(ITM.horimetro('1.234.567'), 1234567);
+  assert.equal(ITM.horimetro('17.740,5'), 17740.5);
+  assert.equal(ITM.horimetro('17740,5'), 17740.5);
+  assert.equal(ITM.horimetro('17740'), 17740);
+  assert.equal(ITM.horimetro('1740.5'), 1740.5);       // ponto seguido de 1 dígito: decimal
+  assert.equal(ITM.horimetro(''), null);
+  assert.equal(ITM.numero('93.9'), 93.9);              // medidas: ponto continua decimal
+  assert.equal(ITM.numero('1.050'), 1.05);
+});

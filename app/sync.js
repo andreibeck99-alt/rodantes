@@ -42,16 +42,20 @@
     }, Promise.resolve());
   }
 
-  function enviarInspecoes(ad, fila, res) {
-    var itens = fila.filter(function (f) { return f.tipo === 'inspecao'; });
+  var INSPECAO = { tipo: 'inspecao', store: 'inspecoes', enviar: 'enviarInspecoes' };
+  var EVENTO = { tipo: 'evento', store: 'eventos', enviar: 'enviarEventos' };
+
+  function enviarInspecoes(ad, fila, res, cfg) {
+    cfg = cfg || INSPECAO;
+    var itens = fila.filter(function (f) { return f.tipo === cfg.tipo; });
     var lotes = [];
     for (var i = 0; i < itens.length; i += LOTE) lotes.push(itens.slice(i, i + LOTE));
     return lotes.reduce(function (p, lote) {
       return p.then(function () {
-        return Promise.all(lote.map(function (f) { return DB.get('inspecoes', f.ref); })).then(function (regs) {
+        return Promise.all(lote.map(function (f) { return DB.get(cfg.store, f.ref); })).then(function (regs) {
           var envio = regs.filter(Boolean).map(function (r) { return { id: r.id, autor: r.autor, data: r.data }; });
           if (!envio.length) return Promise.all(lote.map(function (f) { return DB.del('fila_envio', f.id); }));
-          return ad.enviarInspecoes(envio, envio[0].autor).then(function (resp) {
+          return ad[cfg.enviar](envio, envio[0].autor).then(function (resp) {
             var aceitos = resp.aceitos || [], recusados = resp.recusados || [];
             var mapaRec = {};
             recusados.forEach(function (r) { mapaRec[r.id] = r.motivo || 'Recusada pelo servidor'; });
@@ -63,7 +67,7 @@
               } else if (mapaRec[r.id]) {
                 r.estado = 'RECUSADA'; r.motivo_recusa = mapaRec[r.id]; res.recusados++;
               } else return;
-              pares.push(['inspecoes', r]);
+              pares.push([cfg.store, r]);
             });
             return DB.putVarios(pares).then(function () {
               return Promise.all(lote.filter(function (f) {
@@ -131,17 +135,19 @@
   }
 
   function baixarStatus(ad) {
-    return Promise.all([DB.todos('inspecoes'), DB.todos('cancelamentos')]).then(function (r) {
-      var ids = r[0].filter(function (i) { return i.estado === 'ENVIADA'; }).map(function (i) { return i.id; });
+    return Promise.all([DB.todos('inspecoes'), DB.todos('cancelamentos'), DB.todos('eventos')]).then(function (r) {
+      var ids = r[0].concat(r[2]).filter(function (i) { return i.estado === 'ENVIADA'; }).map(function (i) { return i.id; });
       var chaves = r[1].filter(function (c) { return c._enviado_em && c.sync !== 'OK'; }).map(function (c) { return c.chave; });
       if (!ids.length && !chaves.length) return;
       return ad.baixarStatus(ids, chaves).then(function (st) {
         var pares = [];
-        r[0].forEach(function (i) {
-          var s = st.inspecoes && st.inspecoes[i.id];
-          if (s && s.status === 'PROCESSADO' && i.estado !== 'PROCESSADA') {
-            i.estado = 'PROCESSADA'; i.processado_em = s.processado_em || agora(); pares.push(['inspecoes', i]);
-          }
+        [['inspecoes', r[0]], ['eventos', r[2]]].forEach(function (par) {
+          par[1].forEach(function (i) {
+            var s = st.inspecoes && st.inspecoes[i.id];   // o servidor responde inspeções e eventos no mesmo mapa
+            if (s && s.status === 'PROCESSADO' && i.estado !== 'PROCESSADA') {
+              i.estado = 'PROCESSADA'; i.processado_em = s.processado_em || agora(); pares.push([par[0], i]);
+            }
+          });
         });
         r[1].forEach(function (c) {
           var s = st.cancelamentos && st.cancelamentos[c.chave];
@@ -164,6 +170,7 @@
           fila.sort(function (a, b) { return String(a.criado_em).localeCompare(String(b.criado_em)); });
           return enviarInspetores(ad, fila, res)
             .then(function () { return enviarInspecoes(ad, fila, res); })
+            .then(function () { return enviarInspecoes(ad, fila, res, EVENTO); })
             .then(function () { return enviarCancelamentos(ad, fila, res); });
         })
           .then(function () { return baixarCadastro(ad); })
