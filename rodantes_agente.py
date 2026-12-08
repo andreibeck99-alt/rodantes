@@ -46,6 +46,8 @@ PARAM = {
     "usar_padrao_horas_no_planejamento": False,
     # bucha danificada em corrente nova (1a vida): pior lado >= este % antes da meta de giro, com elo < 50%
     "bucha_dano_pct": 70.0,
+    # roda motriz: queda do % de desgaste entre inspecoes que indica roda nova (inicio da fase de tendencia)
+    "motriz_queda_troca_pct": 25.0,
 }
 
 COLS = {  # coluna do laudo -> nome padronizado
@@ -137,11 +139,18 @@ def normalizar(df):
     d["modelo_cadastro"] = d["modelo"]
     d["modelo"] = d["frota"].astype(str).str.replace(r"\.0$", "", regex=True).map(moda).fillna(d["modelo"])
     d["data"] = pd.to_datetime(d["data"], errors="coerce")
-    d["frente"] = d["frente"].astype(str).str.strip()
+    # laudo novo: frente numérica por inspeção (21) e unidade abreviada (QUEI/CLEM/CORP) -> mesmo padrão do app
+    d["frente"] = d["frente"].astype(str).str.strip().str.replace(r"\.0$", "", regex=True)
+    d["frente"] = d["frente"].where(~d["frente"].str.fullmatch(r"\d+"), "FRENTE " + d["frente"].str.zfill(2))
     d["frente_curta"] = d["frente"].str.extract(r"(FRENTE\s*\d+)", expand=False).fillna(d["frente"])
-    d["unidade"] = d["unidade"].astype(str).str.strip().str.upper()
+    d["unidade"] = d["unidade"].astype(str).str.strip().str.upper().replace({"QUEI": "QUEIROZ", "CLEM": "CLEMENTINA"})
+    # CORP (frente MUDA): mantém a frente MUDA e usa a unidade de origem da frota (a mais frequente fora do CORP)
+    _fr = d["frota"].astype(str).str.replace(r"\.0$", "", regex=True)
+    _casa = d[~d["unidade"].isin(["CORP", "NAN", ""])].assign(_f=_fr).groupby("_f")["unidade"].agg(lambda x: x.value_counts().index[0])
+    _corp = d["unidade"].eq("CORP")
+    d.loc[_corp, "unidade"] = _fr[_corp].map(_casa).fillna("CORPORATIVO")
     d["girada"] = d["girada"].astype(str).str.strip().str.upper().map({"SIM": "SIM", "NÃO": "NÃO", "NAO": "NÃO"})
-    numcols = [c for c in d.columns if c.startswith(("rol_", "guia_", "bucha_", "elo_", "passo_", "motriz_"))] + ["horimetro"]
+    numcols = [c for c in d.columns if c.startswith(("rol_", "guia_", "bucha_", "elo_", "passo_", "motriz_", "elevador_"))] + ["horimetro"]
     for c in numcols:
         d[c] = d[c].map(num)
     d["elo"] = d.apply(lambda r: media_lados(r, "elo_le", "elo_ld"), axis=1)
@@ -774,6 +783,79 @@ def buchas_danificadas(d, c, ev, achados):
     return b
 
 
+def roda_motriz(d, plan, achados):
+    """Roda motriz por frota: desgaste atual (pior lado, tabela ITM) e tendencia de desgaste.
+    A fase atual da motriz comeca na ultima troca detectada (queda >= motriz_queda_troca_pct pontos de %
+    entre inspecoes, ou seja, roda nova). Regressao linear % x horimetro na fase -> horimetro em que
+    chega a 100%. Medida fora da faixa plausivel do modelo (ex.: digitacao do passo no campo) e ignorada.
+    Situacao: TROCAR (>= 100% ou tendencia ja passou de 100%), TENDÊNCIA <= 400 H, TENDÊNCIA, SEM TENDÊNCIA."""
+    faixa = {"CH570": (160.0, 192.0), "CH950": (190.0, 228.0)}
+    pl = plan.set_index("frota") if len(plan) else pd.DataFrame()
+    linhas = []
+    for frota, g in d[d["h_valido"]].groupby("frota"):
+        g = g.sort_values(["data", "horimetro"])
+        u = g.iloc[-1]
+        lo, hi = faixa.get(u["modelo"], (0, 1e9))
+        ok = g["motriz_min"].between(lo, hi)
+        for _, x in g[~ok & g["motriz_min"].notna()].iterrows():
+            achados.append(("1-Inspeções", "ALERTA", frota, x["id_insp"], f"Roda motriz {x['motriz_min']:g} mm em {x['data']:%d/%m/%Y} fora da faixa do {u['modelo']} ({lo:g}–{hi:g} mm) – medida ignorada"))
+        gm = g[ok & g["pct_motriz"].notna()]
+        if gm.empty:
+            continue
+        # inicio da fase: ultima queda grande do % (roda nova)
+        ini = 0
+        vals = gm["pct_motriz"].values
+        for k in range(1, len(vals)):
+            if vals[k] <= vals[k - 1] - PARAM["motriz_queda_troca_pct"]:
+                ini = k
+        fase = gm.iloc[ini:]
+        ult = gm.iloc[-1]
+        h_atual = u["horimetro"]
+        a = h100 = np.nan
+        if len(fase) >= 2 and fase["horimetro"].max() - fase["horimetro"].min() >= 100:
+            a, b = np.polyfit(fase["horimetro"], fase["pct_motriz"], 1)
+            # inclinacao quase zero (medidas repetidas) projeta bilhoes de horas e estoura a data prevista:
+            # abaixo de 0,1% a cada 1000 h conta como sem tendencia
+            if a > 1e-4:
+                h100 = (100 - b) / a
+            else:
+                a = np.nan
+        pct = ult["pct_motriz"]
+        h_rest = h100 - h_atual if pd.notna(h100) else np.nan
+        if pct >= 100:
+            h_rest = min(h_rest, 0) if pd.notna(h_rest) else 0.0
+        if pd.notna(h_rest) and h_rest <= 0:
+            sit = "TROCAR"
+        elif pd.notna(h_rest) and h_rest <= 400:
+            sit = "TENDÊNCIA ≤ 400 H"
+        elif pd.notna(a) and a > 0:
+            sit = "TENDÊNCIA"
+        else:
+            sit = "SEM TENDÊNCIA"
+        p = pl.loc[frota] if frota in pl.index else None
+        tx = p["horas_dia"] if p is not None and pd.notna(p["horas_dia"]) and p["horas_dia"] > 0 else PARAM["horas_dia_fallback"]
+        data_prev = u["data"] + pd.Timedelta(days=max(h_rest, 0) / tx) if pd.notna(h_rest) else pd.NaT
+        rod_h = p["horas_restantes"] if p is not None else np.nan
+        rod_ev = p["proximo_evento"] if p is not None else ""
+        if sit == "SEM TENDÊNCIA":
+            rec = "Acompanhar nas próximas inspeções"
+        elif pd.notna(rod_h) and pd.notna(h_rest) and h_rest < rod_h - 100:
+            rec = ("Trocar a roda motriz já" if sit == "TROCAR" else "Antecipar a troca da roda motriz") + \
+                  f" – chega a 100% antes {('do giro' if str(rod_ev).startswith('GIRO') else 'da troca do rodante')} ({max(rod_h, 0):,.0f} h)".replace(",", ".")
+        else:
+            rec = "Trocar a roda motriz junto " + ("do giro P&B" if str(rod_ev).startswith("GIRO") else "da troca do rodante") + " (kit)"
+        if sit == "TROCAR":
+            achados.append(("4-Planejamento", "ALERTA", frota, "", f"Roda motriz com {pct:.0f}% de desgaste ({u['data']:%d/%m/%Y}) – trocar"))
+        linhas.append(dict(frota=frota, modelo=u["modelo"], unidade=u["unidade"], frente=u["frente_curta"],
+                           data_inspecao_motriz=ult["data"], motriz_le=ult["motriz_le"], motriz_ld=ult["motriz_ld"],
+                           pct_motriz=pct, motriz_inicio_fase_h=fase["horimetro"].iloc[0] - u["offset_h"],
+                           motriz_n_pontos=len(fase), motriz_taxa=a * 1000 if pd.notna(a) else np.nan,
+                           motriz_h_prev_painel=h100 - u["offset_h"] if pd.notna(h100) else np.nan,
+                           motriz_horas_restantes=h_rest, motriz_data_prevista=data_prev, motriz_situacao=sit,
+                           rodante_evento=rod_ev, rodante_horas_restantes=rod_h, motriz_recomendacao=rec))
+    return pd.DataFrame(linhas)
+
+
 def periodo_safra(d):
     ref = d["data"].max()
     ini = pd.Timestamp(PARAM["inicio_safra"]) if PARAM["inicio_safra"] else pd.Timestamp(ref.year, 1, 1)
@@ -903,7 +985,30 @@ def ler_inspecoes_app(caminho):
             df[c] = None
     df["linha_laudo"] = "APP:" + df["app_id"].astype(str)
     df["status_vistoria"] = "APP"
+    # inspeções lançadas antes do campo do elevador existir no app: a medida veio escrita na observação
+    # ("Elevador LD 2.0", "Elevador LE 2.30", "Elevador 3.25" = os dois lados). Preenche só o que estiver vazio.
+    for i, r in df.iterrows():
+        le, ld = elevador_da_obs(r.get("obs_corrente"))
+        if (r.get("elevador_le") in (None, "") or pd.isna(r.get("elevador_le"))) and le is not None:
+            df.at[i, "elevador_le"] = le
+        if (r.get("elevador_ld") in (None, "") or pd.isna(r.get("elevador_ld"))) and ld is not None:
+            df.at[i, "elevador_ld"] = ld
     return df
+
+
+def elevador_da_obs(obs):
+    import re
+    if not isinstance(obs, str) or "ELEVADOR" not in obs.upper():
+        return None, None
+    t = obs.upper().replace(",", ".")
+    le = re.search(r"ELEVADOR\s*(?:L/?E|LE)\s*[:=]?\s*(\d+(?:\.\d+)?)", t)
+    ld = re.search(r"ELEVADOR\s*(?:L/?D|LD)\s*[:=]?\s*(\d+(?:\.\d+)?)", t)
+    ambos = re.search(r"ELEVADOR\s*[:=]?\s*(\d+(?:\.\d+)?)", t)
+    f = lambda m: float(m.group(1)) if m else None
+    vle, vld = f(le), f(ld)
+    if vle is None and vld is None and ambos:
+        vle = vld = f(ambos)
+    return vle, vld
 
 
 def mesclar_base_app(base, novo):
@@ -1106,6 +1211,7 @@ def executar(laudo, entradas=None, saida="saida", app=None):
     vis = visao_ultimo_rodante(c)
     saf = safra_atual(d, c, ev, pad, achados)
     buchas = buchas_danificadas(d, c, ev, achados)
+    motriz = roda_motriz(d, plan, achados)
     auditar_sol_atend(sol, os_df, achados)
     aud = pd.DataFrame(achados, columns=["processo", "severidade", "frota", "referencia", "achado"])
     resumo = (aud.groupby(["processo", "severidade"]).size().unstack(fill_value=0).reset_index())
@@ -1119,7 +1225,7 @@ def executar(laudo, entradas=None, saida="saida", app=None):
     plan, vis = com_ultimas(plan, ui), com_ultimas(vis, ui)
     saf["planejamento"] = com_ultimas(saf["planejamento"], ui)
     out = dict(inspecoes=d, eventos=ev, ciclos=c, padroes=pad, cenario=cen, planejamento=plan,
-               ultimo_rodante=vis, auditoria=aud, auditoria_resumo=resumo, safra=saf, buchas=buchas,
+               ultimo_rodante=vis, auditoria=aud, auditoria_resumo=resumo, safra=saf, buchas=buchas, motriz=motriz,
                intervencoes=interv, ultimas=ui)
     return out
 
@@ -1139,7 +1245,7 @@ def gravar_excel(out, caminho):
             ("Ultimo_Rodante", out["ultimo_rodante"]), ("Padroes_Horas", out["padroes"]),
             ("Safra_Planejamento", out["safra"]["planejamento"]), ("Safra_Padroes", out["safra"]["padroes"]),
             ("Safra_Trocas", out["safra"]["trocas"]), ("Safra_Frotas", out["safra"]["frotas"]),
-            ("Safra_Resumo", pd.DataFrame([out["safra"]["resumo"]])), ("Buchas_Danificadas", out["buchas"]),
+            ("Safra_Resumo", pd.DataFrame([out["safra"]["resumo"]])), ("Buchas_Danificadas", out["buchas"]), ("Roda_Motriz", out["motriz"]),
             ("Intervencoes_App", out["intervencoes"]),
             ("BD_Ciclos", out["ciclos"]), ("BD_Eventos", out["eventos"]),
             ("Auditoria_Resumo", out["auditoria_resumo"]), ("Auditoria", out["auditoria"]),

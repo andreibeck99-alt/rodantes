@@ -71,9 +71,16 @@ def main():
             "horimetro_painel", "data_ultima_inspecao", "horas_no_ciclo", "indice_evento", "componente_governa",
             "pct_elo", "pct_bucha", "pct_passo", "pct_rol_inf", "pct_rol_sup", "pct_motriz",
             "h_planejado_painel", "horas_restantes", "horas_dia", "data_prevista", "base_planejamento", "kit_sugerido", "ciclo",
-            "h_meta_painel", "desvio_vs_meta_h"] + ULT
+            "h_meta_painel", "desvio_vs_meta_h"]
+    # roda motriz: desgaste atual, tendencia e situacao (aba Planejamento e historico)
+    mcols = ["motriz_le", "motriz_ld", "data_inspecao_motriz", "motriz_situacao", "motriz_taxa", "motriz_horas_restantes",
+             "motriz_data_prevista", "motriz_h_prev_painel", "motriz_n_pontos", "motriz_recomendacao"]
+    mz = out["motriz"]
+    fr = fr.merge(mz[["frota"] + mcols], on="frota", how="left") if len(mz) else fr.assign(**{c: None for c in mcols})
+    fr["motriz_situacao"] = fr["motriz_situacao"].fillna("SEM MEDIDA")
+    cols = cols + mcols + ULT
     fr = fr[cols]
-    grava("frotas", rows(fr, {c: 0 for c in cols if c not in ("horas_dia",)} | {"horas_dia": 1}))
+    grava("frotas", rows(fr, {c: 0 for c in cols if c not in ("horas_dia", "motriz_taxa", "motriz_le", "motriz_ld")} | {"horas_dia": 1, "motriz_taxa": 1, "motriz_le": 1, "motriz_ld": 1}))
 
     vis = out["ultimo_rodante"].copy()
     vcols = ["frota", "modelo", "unidade", "frente", "ciclo", "situacao", "data_troca", "giro_h", "destr_h",
@@ -234,6 +241,27 @@ def main():
                buchas=int(len(bu)), buchas_safra=int((bu["data"] >= rs["inicio"]).sum()) if len(bu) else 0,
                ultima_inspecao=d["data"].max().strftime("%Y-%m-%d"))
     grava("gerencial", [ger])
+    # ultimas inspecoes (laudo + app), uma linha por inspecao, para a aba Inspecoes
+    di = out["inspecoes"].copy()
+    di = di[di["data"].notna()].sort_values(["data", "frota"], ascending=[False, True])
+    ins = di["inspetor"].fillna("").astype(str).str.strip().str.upper().str.replace(r"\s+", " ", regex=True)
+    ins = ins.where(~ins.isin(["", "NAN", "NONE", "S/INFO", "-"]), "NÃO INFORMADO")
+    obs = di["obs_corrente"].fillna("").astype(str).str.strip()
+    insp = pd.DataFrame({
+        "id": di["id_insp"], "data": di["data"], "frota": di["frota"], "modelo": di["modelo"], "unidade": di["unidade"],
+        "frente": di["frente_curta"], "inspetor": ins, "horimetro": di["horimetro_painel"],
+        "horimetro_valido": di["h_valido"].map(lambda v: "SIM" if v else "NÃO"), "girada": di["girada"].fillna("—"),
+        "elo_mm": di["elo"], "bucha_mm": di["bucha"], "passo_mm": di["passo"],
+        "pct_elo": di["pct_elo"], "pct_bucha": di["pct_bucha"], "pct_passo": di["pct_passo"],
+        "rol_inf_mm": di["rol_inf_min"], "rol_sup_mm": di["rol_sup_min"], "motriz_mm": di["motriz_min"],
+        "pct_rol_inf": di["pct_rol_inf"], "pct_rol_sup": di["pct_rol_sup"], "pct_motriz": di["pct_motriz"],
+        "elevador_le": pd.to_numeric(di["elevador_le"], errors="coerce") if "elevador_le" in di else None,
+        "elevador_ld": pd.to_numeric(di["elevador_ld"], errors="coerce") if "elevador_ld" in di else None,
+        "obs_elevador": (di["obs_elevador"].fillna("").astype(str).str.strip().where(lambda x: ~x.str.upper().isin(["NAN", "NONE", "S/INFO"]), "").str[:160]) if "obs_elevador" in di else "",
+        "origem": di["origem"].fillna("LAUDO") if "origem" in di else "LAUDO",
+        "obs": obs.where(~obs.str.upper().isin(["NAN", "NONE", "S/INFO"]), "").str[:160]})
+    grava("inspecoes", rows(insp, {"horimetro": 0, "elo_mm": 2, "bucha_mm": 2, "passo_mm": 1, "pct_elo": 0, "pct_bucha": 0, "pct_passo": 0, "pct_rol_inf": 0, "pct_rol_sup": 0, "pct_motriz": 0, "rol_inf_mm": 0, "rol_sup_mm": 0, "motriz_mm": 0, "elevador_le": 2, "elevador_ld": 2}))
+
     # cadastro de frotas do app de inspecao (gravado em cadastro/frotas do banco do app)
     ce = cen.set_index("frota")
     cad = []
