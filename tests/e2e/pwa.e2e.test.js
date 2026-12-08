@@ -253,20 +253,20 @@ test('inspetor não autorizado é bloqueado', async () => {
   await ctx.close();
 });
 
-test('equipe de rodantes lança GIRO offline; envia, ficha já abre girada e ADMIN cancela', async () => {
+test('equipe de rodantes registra intervenção offline; envia, fase não muda sem a inspeção e ADMIN cancela', async () => {
   const { ctx, page } = await aparelho('102', PIN_INSP);   // 101 é desativado no teste anterior
   await ctx.setOffline(true);
   await page.evaluate(() => window.dispatchEvent(new Event('offline')));
   await page.click('#btn-evento');
   await page.waitForSelector('#tela-evento:not([hidden])');
-  // sem tipo: bloqueia
+  // sem frota/horímetro: bloqueia; tipo é opcional
+  await page.click('#btn-salvar-evento');
+  await esperaTexto(page, '#modal-corpo', /Escolha a frota/);
+  await page.click('#modal-botoes .primario');
   await page.selectOption('#e-frota', '9501');
   await page.fill('#e-horimetro', '1.300');      // ponto de milhar = 1300 h
-  await page.click('#btn-salvar-evento');
-  await esperaTexto(page, '#modal-corpo', /GIRO ou DESTRUIÇÃO/);
-  await page.click('#modal-botoes .primario');
   await page.check('#form-evento input[value="GIRO"]', { force: true });
-  await esperaTexto(page, '#e-info', /1ª vida/);
+  await esperaTexto(page, '#e-info', /pela inspeção: 1ª vida/);
   await page.fill('#e-obs', 'OS 123 – giro na oficina (teste)');
   await page.click('#btn-salvar-evento');
   await esperaTexto(page, '#modal-titulo', /Confirmar lançamento/);
@@ -278,11 +278,12 @@ test('equipe de rodantes lança GIRO offline; envia, ficha já abre girada e ADM
   const id = await item.getAttribute('data-id');
   assert.match(id, /^EV_9501_\d{4}-\d{2}-\d{2}_\d+$/);
 
-  // a ficha da 9501 já abre como girada (2ª vida), antes do agente rodar
+  // a fase segue a inspeção: a ficha da 9501 continua abrindo como 1ª vida (girada = NÃO)
   await page.click('#tela-lista [data-ir="inicio"]');
   await page.click('[data-ir="ficha"]');
   await page.selectOption('#c-frota', '9501');
-  await page.waitForFunction(() => document.querySelector('input[name="girada"][value="SIM"]').checked);
+  await page.waitForTimeout(500);
+  assert.equal(await page.isChecked('input[name="girada"][value="NÃO"]'), true);
   await page.click('#tela-ficha [data-ir="inicio"]');
 
   // volta a internet: envia, sem duplicar
@@ -290,6 +291,7 @@ test('equipe de rodantes lança GIRO offline; envia, ficha já abre girada e ADM
   await page.evaluate(() => window.dispatchEvent(new Event('online')));
   await page.click('[data-ir="lista"]');
   await page.locator(`.item[data-id="${id}"] .status.enviada`).waitFor({ timeout: 20000 });
+  await esperaTexto(page, `.item[data-id="${id}"] .status-extra`, /Aguardando a inspeção detectar/);
   await page.evaluate(() => Promise.all([Sync.executar('a'), Sync.executar('b')]));
   let e = await api('/api/exportar');
   assert.equal(e.eventos.filter((x) => x.id === id).length, 1);

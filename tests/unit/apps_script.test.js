@@ -164,7 +164,7 @@ test('eventos de giro/destruição: valida, upsert por id, cancelamento só ADMI
   for (let i = 0; i < 2; i++) {
     const r = post(ctx, { op: 'eventos', token: AP, registros: [ev('101', 'GIRO', 1), ev('101', 'TROCA', 2), ev('555', 'GIRO', 3)] });
     assert.deepEqual(r.aceitos, ['EV_9001_2026-11-20_1']);
-    assert.deepEqual(r.recusados.map((x) => x.motivo), ['tipo deve ser GIRO ou DESTRUICAO', 'inspetor não autorizado']);
+    assert.deepEqual(r.recusados.map((x) => x.motivo), ['tipo deve ser GIRO, DESTRUICAO ou vazio', 'inspetor não autorizado']);
   }
   assert.equal(abas.eventos.dados.length, 2);                     // cabeçalho + 1, sem duplicar
   assert.equal(abas.eventos.dados[1][3], 'GIRO');                  // coluna tipo visível na planilha

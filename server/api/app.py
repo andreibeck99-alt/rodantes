@@ -198,8 +198,8 @@ def validar_evento(reg: dict) -> str | None:
         return "id do evento diferente do id do registro"
     if str(d.get("criado_por", autor)) != str(autor):
         return "criado_por diferente do autor"
-    if d.get("tipo") not in TIPOS_EVENTO:
-        return "tipo deve ser GIRO ou DESTRUICAO"
+    if d.get("tipo") not in TIPOS_EVENTO + ("", None):   # informativo: o tipo que vale é o da inspeção
+        return "tipo deve ser GIRO, DESTRUICAO ou vazio"
     if not d.get("frota"):
         return "falta frota"
     if not isinstance(d.get("data"), str) or not RE_DATA.match(d["data"]):

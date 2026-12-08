@@ -935,9 +935,10 @@ def mesclar_base_app(base, novo):
             "eventos": sorted(evs.values(), key=lambda e: str(e.get("data", {}).get("criado_em", "")))}
 
 
-def eventos_app(d, caminho, achados):
-    """Eventos de GIRO / DESTRUICAO lancados pela equipe de rodantes no app (lista `eventos` da base).
-    Entram como as OS: casam com o evento detectado na inspecao (janela de 7 dias) ou valem sozinhos.
+def intervencoes_app(d, caminho, achados):
+    """Intervencoes (giro/destruicao) registradas pela equipe de rodantes no app (lista `eventos` da base).
+    Servem para dizer QUANDO a intervencao foi feita (data e horimetro). Nao criam evento: o tipo e a
+    existencia do giro/troca vem das inspecoes (ver aplicar_intervencoes_app).
     Cancelados (cancelamentos/, chave autor__id) e de autor fora de `autorizados` nao entram."""
     if not caminho or not os.path.exists(caminho):
         return pd.DataFrame()
@@ -945,7 +946,7 @@ def eventos_app(d, caminho, achados):
     if not isinstance(bruto, dict) or not bruto.get("eventos"):
         return pd.DataFrame()
     autorizados, canc = bruto.get("autorizados"), bruto.get("cancelamentos") or {}
-    ev, n_canc = [], 0
+    out, n_canc = [], 0
     for e in bruto["eventos"]:
         x, autor, eid = e.get("data", {}), e.get("autor"), e.get("id")
         if autorizados is not None and autor not in autorizados:
@@ -953,28 +954,118 @@ def eventos_app(d, caminho, achados):
         if canc.get(f"{autor}__{eid}") or str(x.get("status", "")).upper() == "CANCELADA":
             n_canc += 1
             continue
-        tipo = str(x.get("tipo", "")).upper().replace("Ç", "C").replace("Ã", "A")
+        tipo = str(x.get("tipo") or "").upper().replace("Ç", "C").replace("Ã", "A")
         frota = str(x.get("frota", "")).strip()
         frota = frota[:-2] if frota.endswith(".0") else frota
         data, h = pd.to_datetime(x.get("data"), errors="coerce"), num(x.get("horimetro"))
-        if tipo not in ("GIRO", "DESTRUICAO") or pd.isna(data) or pd.isna(h):
-            achados.append(("2-Zerar/OS", "ALERTA", frota, eid, "Evento do app incompleto (tipo, data ou horímetro) – ignorado"))
+        if pd.isna(data) or pd.isna(h):
+            achados.append(("2-Zerar/OS", "ALERTA", frota, eid, "Intervenção do app sem data ou horímetro – ignorada"))
             continue
-        g = d[d["frota"] == frota].sort_values("data")
+        g = d[(d["frota"] == frota) & d["h_valido"]].sort_values("data")
         if g.empty:
-            achados.append(("2-Zerar/OS", "ALERTA", frota, eid, f"Evento {tipo} do app para frota sem inspeções – ignorado"))
+            achados.append(("2-Zerar/OS", "ALERTA", frota, eid, "Intervenção do app para frota sem inspeções – ignorada"))
             continue
         antes = g[g["data"] <= data]
         ref = antes.iloc[-1] if len(antes) else g.iloc[0]
         # o app recebe o horimetro do PAINEL; aplica o mesmo ajuste de zeramento das inspecoes da frota
         h_corr = h + (ref["offset_h"] if pd.notna(ref.get("offset_h")) else 0.0)
-        u = g.iloc[-1]
-        ev.append(dict(frota=frota, tipo=tipo, fonte="APP", data=data, horimetro=h_corr, h_fonte="APP", os=f"APP:{eid}",
-                       materiais="", obs=x.get("obs", ""), frente=u["frente_curta"], unidade=u["unidade"], modelo=u["modelo"]))
-    if ev or n_canc:
-        achados.append(("2-Zerar/OS", "INFO", "APP", "", f"{len(ev)} evento(s) de giro/destruição lançado(s) no app incorporado(s)"
-                        + (f"; {n_canc} cancelado(s) ignorado(s)" if n_canc else "")))
-    return pd.DataFrame(ev)
+        out.append(dict(id=eid, frota=frota, tipo=tipo if tipo in ("GIRO", "DESTRUICAO") else "", data=data,
+                        horimetro=h_corr, horimetro_painel=h, obs=x.get("obs", ""), autor=autor,
+                        lancado_por=x.get("criado_por_nome") or autor, lancado_em=x.get("criado_em", "")))
+    if n_canc:
+        achados.append(("2-Zerar/OS", "INFO", "APP", "", f"{n_canc} intervenção(ões) do app cancelada(s) – ignorada(s)"))
+    return pd.DataFrame(out)
+
+
+def aplicar_intervencoes_app(ev, iv, achados):
+    """Para cada intervencao do app, procura o giro/troca DETECTADO NA INSPECAO da mesma frota cuja janela
+    (inspecao anterior - 7 dias ate a inspecao que detectou + 7 dias) contem a data lancada. Achando, a data e o
+    horimetro lancados passam a valer para o evento (janela 0); o TIPO continua o da inspecao. Sem evento
+    detectado, nada muda: a intervencao fica aguardando a proxima inspecao (o app a mantem e ela e reavaliada)."""
+    if iv is None or not len(iv) or ev is None or not len(ev):
+        for _, x in (iv.iterrows() if iv is not None and len(iv) else []):
+            achados.append(("2-Zerar/OS", "INFO", x["frota"], x["id"],
+                            f"Intervenção lançada no app em {x['data']:%d/%m/%Y} ainda sem giro/troca detectado nas inspeções – aguardando a próxima inspeção"))
+        return ev
+    ev = ev.copy()
+    if "app_id" not in ev.columns:
+        ev["app_id"] = ""
+    ev["app_id"] = ev["app_id"].fillna("")
+    aplicadas = 0
+    for _, x in iv.sort_values("data").iterrows():
+        cand = ev[(ev["frota"] == x["frota"]) & ev["fonte"].astype(str).str.contains("INSPECAO") & (ev["app_id"] == "")]
+        if "data_ant" in ev.columns and len(cand):
+            cand = cand[(cand["data_ant"] - pd.Timedelta(days=7) <= x["data"]) & (x["data"] <= cand["data_det"] + pd.Timedelta(days=7))]
+        if not len(cand):
+            achados.append(("2-Zerar/OS", "INFO", x["frota"], x["id"],
+                            f"Intervenção lançada no app em {x['data']:%d/%m/%Y} ainda sem giro/troca detectado nas inspeções – aguardando a próxima inspeção"))
+            continue
+        mesmo = cand[cand["tipo"] == x["tipo"]] if x["tipo"] else cand
+        k = (mesmo if len(mesmo) else cand).index[0]
+        if x["tipo"] and x["tipo"] != ev.at[k, "tipo"]:
+            achados.append(("2-Zerar/OS", "ALERTA", x["frota"], x["id"],
+                            f"Intervenção de {x['data']:%d/%m/%Y} lançada no app como {x['tipo']}, mas a inspeção detectou "
+                            f"{ev.at[k, 'tipo']} – vale a inspeção; revisar o lançamento"))
+        ev.at[k, "data"] = x["data"]
+        ev.at[k, "horimetro"] = x["horimetro"]
+        ev.at[k, "janela_h"] = 0
+        ev.at[k, "fonte"] = f"{ev.at[k, 'fonte']}+APP"
+        ev.at[k, "app_id"] = x["id"]
+        ev.at[k, "os"] = f"{ev.at[k, 'os']} | APP:{x['id']}" if str(ev.at[k, "os"] or "") else f"APP:{x['id']}"
+        aplicadas += 1
+    if aplicadas:
+        achados.append(("2-Zerar/OS", "INFO", "APP", "", f"{aplicadas} intervenção(ões) do app aplicada(s): data e horímetro do giro/troca detectado na inspeção"))
+    return ev.sort_values(["frota", "horimetro"]).reset_index(drop=True)
+
+
+def tabela_intervencoes(iv, ev):
+    """Intervencoes do app com a situacao: APLICADA (data/horimetro usados no giro/troca detectado na inspecao)
+    ou AGUARDANDO INSPECAO. O tipo que vale e o detectado na inspecao; o informado fica registrado."""
+    cols = ["frota", "data", "horimetro_painel", "situacao", "tipo_detectado", "tipo_informado", "obs", "lancado_por", "lancado_em", "id"]
+    if iv is None or not len(iv):
+        return pd.DataFrame(columns=cols)
+    det = {}
+    if ev is not None and len(ev) and "app_id" in ev.columns:
+        det = {r["app_id"]: r["tipo"] for _, r in ev.iterrows() if r.get("app_id")}
+    t = iv.copy()
+    t["situacao"] = ["APLICADA" if i in det else "AGUARDANDO INSPEÇÃO" for i in t["id"]]
+    t["tipo_detectado"] = [det.get(i, "") for i in t["id"]]
+    t["tipo_informado"] = t["tipo"]
+    return t[cols].sort_values(["data", "frota"], ascending=[False, True]).reset_index(drop=True)
+
+
+def ultimas_informacoes(d, interv):
+    """Por frota: ultima inspecao lancada (laudo ou app) e ultima intervencao registrada no app."""
+    g = d.sort_values(["frota", "data", "horimetro_painel"]).groupby("frota").tail(1)
+    ui = pd.DataFrame({
+        "frota": g["frota"].values,
+        "ultima_inspecao_data": g["data"].values,
+        "ultima_inspecao_horimetro": g["horimetro_painel"].values,
+        "ultima_inspecao_inspetor": g["inspetor"].values if "inspetor" in g else None,
+        "ultima_inspecao_origem": g["origem"].values if "origem" in g else None,
+    })
+    cols_iv = ["ultima_intervencao_data", "ultima_intervencao_horimetro", "ultima_intervencao_tipo",
+               "ultima_intervencao_situacao", "ultima_intervencao_obs", "ultima_intervencao_por"]
+    if interv is not None and len(interv):
+        h = interv.sort_values(["frota", "data"]).groupby("frota").tail(1)
+        iv = pd.DataFrame({
+            "frota": h["frota"].values, "ultima_intervencao_data": h["data"].values,
+            "ultima_intervencao_horimetro": h["horimetro_painel"].values,
+            "ultima_intervencao_tipo": [a or b or "NÃO INFORMADO" for a, b in zip(h["tipo_detectado"], h["tipo_informado"])],
+            "ultima_intervencao_situacao": h["situacao"].values, "ultima_intervencao_obs": h["obs"].values,
+            "ultima_intervencao_por": h["lancado_por"].values})
+        ui = ui.merge(iv, on="frota", how="left")
+    else:
+        for c in cols_iv:
+            ui[c] = None
+    return ui
+
+
+def com_ultimas(df, ui):
+    """Acrescenta as colunas de ultima inspecao/intervencao (sem mexer nas que ja existem)."""
+    if df is None or not len(df) or "frota" not in df.columns:
+        return df
+    return df.merge(ui, on="frota", how="left")
 
 
 def executar(laudo, entradas=None, saida="saida", app=None):
@@ -1001,12 +1092,13 @@ def executar(laudo, entradas=None, saida="saida", app=None):
     sol = ler_tabela_opcional(entradas, "solicitado_atendido")
     ev_i = detectar_eventos_inspecao(d, achados)
     ev_o = eventos_os(d, materiais, os_df, sol, achados)
-    ev_app = eventos_app(d, app, achados)
-    if len(ev_app):
-        ev_o = pd.concat([x for x in (ev_o, ev_app) if len(x)], ignore_index=True)
     tem_os = os_df is not None and not os_df.empty
     inicio_os = pd.to_datetime(os_df["DATA"], dayfirst=True, errors="coerce").min() if tem_os else None
     ev = consolidar_eventos(ev_i, ev_o, achados, tem_os=tem_os, inicio_os=inicio_os)
+    # intervencoes lancadas no app: so data/horimetro do giro/troca que a inspecao detectou (o tipo vem da inspecao)
+    iv = intervencoes_app(d, app, achados)
+    ev = aplicar_intervencoes_app(ev, iv, achados)
+    interv = tabela_intervencoes(iv, ev)
     c = montar_ciclos(d, ev)
     c = filtrar_validos(c, achados)
     pad = padroes(c, achados)
@@ -1022,8 +1114,13 @@ def executar(laudo, entradas=None, saida="saida", app=None):
             resumo[col] = 0
     resumo["status"] = np.where(resumo["ERRO"] > 0, "REPROVADO", np.where(resumo["ALERTA"] > 0, "APROVADO COM RESSALVAS", "APROVADO"))
     os.makedirs(saida, exist_ok=True)
+    # ultima inspecao lancada e ultima intervencao da equipe de rodantes, para o responsavel decidir
+    ui = ultimas_informacoes(d, interv)
+    plan, vis = com_ultimas(plan, ui), com_ultimas(vis, ui)
+    saf["planejamento"] = com_ultimas(saf["planejamento"], ui)
     out = dict(inspecoes=d, eventos=ev, ciclos=c, padroes=pad, cenario=cen, planejamento=plan,
-               ultimo_rodante=vis, auditoria=aud, auditoria_resumo=resumo, safra=saf, buchas=buchas)
+               ultimo_rodante=vis, auditoria=aud, auditoria_resumo=resumo, safra=saf, buchas=buchas,
+               intervencoes=interv, ultimas=ui)
     return out
 
 
@@ -1043,6 +1140,7 @@ def gravar_excel(out, caminho):
             ("Safra_Planejamento", out["safra"]["planejamento"]), ("Safra_Padroes", out["safra"]["padroes"]),
             ("Safra_Trocas", out["safra"]["trocas"]), ("Safra_Frotas", out["safra"]["frotas"]),
             ("Safra_Resumo", pd.DataFrame([out["safra"]["resumo"]])), ("Buchas_Danificadas", out["buchas"]),
+            ("Intervencoes_App", out["intervencoes"]),
             ("BD_Ciclos", out["ciclos"]), ("BD_Eventos", out["eventos"]),
             ("Auditoria_Resumo", out["auditoria_resumo"]), ("Auditoria", out["auditoria"]),
             ("BD_Inspecoes", out["inspecoes"]), ("Tabela_Desgaste_ITM", tabela_desgaste_df())]

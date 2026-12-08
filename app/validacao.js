@@ -83,11 +83,12 @@
   }
 
   /**
-   * Lançamento de giro/destruição. ev: {tipo, frota, data, horimetro}; ctx: {hoje, ultima:{data, horimetro}|null, fase:'1'|'2'}
+   * Intervenção (quando foi feito o giro/troca). ev: {tipo?, frota, data, horimetro}; ctx: {hoje, ultima, fase:'1'|'2' do cadastro}.
+   * O tipo é opcional e só informativo: o que vale no dashboard é o detectado na inspeção.
    */
   function validarEvento(ev, ctx) {
     var erros = [], avisos = [];
-    if (ev.tipo !== 'GIRO' && ev.tipo !== 'DESTRUICAO') erros.push({ campo: 'tipo', msg: 'Escolha GIRO ou DESTRUIÇÃO.' });
+    if (ev.tipo && ev.tipo !== 'GIRO' && ev.tipo !== 'DESTRUICAO') erros.push({ campo: 'tipo', msg: 'Tipo inválido.' });
     if (!ev.frota) erros.push({ campo: 'frota', msg: 'Escolha a frota.' });
     if (!ev.data || !/^\d{4}-\d{2}-\d{2}$/.test(ev.data)) erros.push({ campo: 'data', msg: 'Informe a data.' });
     else if (ctx.hoje && ev.data > ctx.hoje) erros.push({ campo: 'data', msg: 'Data futura não é permitida.' });

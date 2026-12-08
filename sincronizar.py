@@ -41,7 +41,7 @@ from pathlib import Path
 LOG = logging.getLogger("sincronizar")
 DATASETS = ["frotas", "ultimo_rodante", "padroes", "ciclos", "auditoria_resumo", "auditoria_achados", "resumo",
             "safra_frotas", "safra_trocas", "safra_padroes", "safra_resumo", "gerencial", "gerencial_grupos",
-            "prioridade_unidade", "agenda", "buchas"]
+            "prioridade_unidade", "agenda", "buchas", "intervencoes"]
 COLUNAS_PLANEJAMENTO = {
     "frota": ["frota", "equipamento", "colhedora", "frota_n"],
     "modelo": ["modelo"],
@@ -274,6 +274,31 @@ def ler_planejamento(xlsx: Path, aba: str, mapa_cfg: dict) -> list[dict]:
     return out
 
 
+def intervencoes_aplicadas(xlsx: Path) -> set:
+    """Ids das intervenções do app que o agente aplicou (coluna `os` da aba BD_Eventos traz "APP:<id>")."""
+    try:
+        import openpyxl
+        wb = openpyxl.load_workbook(xlsx, read_only=True, data_only=True)
+    except Exception:
+        return set()
+    try:
+        if "BD_Eventos" not in wb.sheetnames:
+            return set()
+        linhas = wb["BD_Eventos"].iter_rows(values_only=True)
+        cab = [str(c or "") for c in next(linhas, [])]
+        if "os" not in cab:
+            return set()
+        i, ids = cab.index("os"), set()
+        for l in linhas:
+            for parte in str(l[i] or "").split("|"):
+                parte = parte.strip()
+                if parte.startswith("APP:"):
+                    ids.add(parte[4:])
+        return ids
+    finally:
+        wb.close()
+
+
 def mesclar_cadastro(atual: list[dict], plano: list[dict]) -> list[dict]:
     """Planejamento manda; o que ele não tem (ex.: frente) vem do cadastro atual. Frotas fora do plano continuam."""
     por = {str(f["frota"]): dict(f) for f in atual}
@@ -409,7 +434,10 @@ def executar(c: dict) -> dict:
         LOG.warning("   %d inspeção(ões) não entraram na base e ficam PENDENTE: %s", len(nao_mescladas), nao_mescladas[:10])
     ev_novos = [e for e in leitura["eventos"]
                 if str(e["data"].get("status")) != "PROCESSADO" and str(e["id"]) not in ids_cancelados]
-    ev_usados = [e for e in ev_novos if str(e["id"]) in ids_depois]
+    # intervenção do app só conta como processada quando o agente a aplicou a um giro/troca detectado na inspeção
+    aplicadas = intervencoes_aplicadas(Path(c["saida"]) / "Base_Rodantes.xlsx")
+    ev_usados = [e for e in ev_novos if str(e["id"]) in ids_depois and str(e["id"]) in aplicadas]
+    ev_aguardando = [e for e in ev_novos if str(e["id"]) in ids_depois and str(e["id"]) not in aplicadas]
     nao_mescladas += [e["id"] for e in ev_novos if str(e["id"]) not in ids_depois]
     canc_aplicar = [k for k, v in canc.items() if v.get("sync") != "OK"]
     quando = agora_iso()
@@ -433,7 +461,7 @@ def executar(c: dict) -> dict:
 
     # 7. LEIAME
     LOG.info("7/7 gravando LEIAME_ATUALIZACAO.txt")
-    resumo.update({"novas": usadas, "eventos": ev_usados, "fases": mudou_fase,
+    resumo.update({"novas": usadas, "eventos": ev_usados, "eventos_aguardando": ev_aguardando, "fases": mudou_fase,
                    "canceladas": [canc[k] for k in canc_aplicar], "prioridades": mudou_prior,
                    "frotas": len(novo), "fim": agora_iso(), "nao_mescladas": nao_mescladas})
     gravar_leiame(Path(c["dash"]) / "LEIAME_ATUALIZACAO.txt", resumo, c)
@@ -460,11 +488,14 @@ def gravar_leiame(p: Path, r: dict, c: dict):
     L += [f"  - Frota {d['data'].get('frota')} | {dbr(d['data'].get('data'))} | {hfmt(d['data'].get('horimetro'))} h | "
           f"índice prévio {d['data'].get('indice_previa', '—')} | {d['data'].get('inspetor', '')} ({d['autor']}) | id {d['id']}"
           for d in r["novas"]] or ["  (nenhuma)"]
-    L += ["", f"GIRO / DESTRUIÇÃO LANÇADOS NO APP ({len(r.get('eventos', []))})"]
-    L += [f"  - Frota {e['data'].get('frota')} | {'GIRO' if e['data'].get('tipo') == 'GIRO' else 'DESTRUIÇÃO'} | "
-          f"{dbr(e['data'].get('data'))} | {hfmt(e['data'].get('horimetro'))} h | por {e['autor']}"
-          + (f" | obs: {e['data'].get('obs')}" if e['data'].get('obs') else "") + f" | id {e['id']}"
-          for e in r.get("eventos", [])] or ["  (nenhum)"]
+    def linha_iv(e):
+        t = {"GIRO": "giro", "DESTRUICAO": "destruição"}.get(e["data"].get("tipo") or "", "tipo não informado")
+        return (f"  - Frota {e['data'].get('frota')} | {dbr(e['data'].get('data'))} | {hfmt(e['data'].get('horimetro'))} h | "
+                f"informado: {t} | por {e['autor']}" + (f" | obs: {e['data'].get('obs')}" if e["data"].get("obs") else "") + f" | id {e['id']}")
+    L += ["", f"INTERVENÇÕES DO APP APLICADAS – data/horímetro do giro/troca detectado na inspeção ({len(r.get('eventos', []))})"]
+    L += [linha_iv(e) for e in r.get("eventos", [])] or ["  (nenhuma)"]
+    L += ["", f"INTERVENÇÕES DO APP AGUARDANDO A INSPEÇÃO DETECTAR O GIRO/TROCA ({len(r.get('eventos_aguardando', []))})"]
+    L += [linha_iv(e) for e in r.get("eventos_aguardando", [])] or ["  (nenhuma)"]
     L += ["", f"INSPEÇÕES CANCELADAS APLICADAS ({len(r['canceladas'])})"]
     L += [f"  - Frota {x.get('frota')} | {dbr(x.get('data'))} | {hfmt(x.get('horimetro'))} h | "
           f"{'saiu do dashboard' if x.get('estava_no_dashboard') else 'não chegou ao dashboard'} | "

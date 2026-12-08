@@ -1,7 +1,7 @@
 /* app.js — telas e fluxo do PWA "Inspeção de Rodantes". */
 (function () {
   'use strict';
-  var VERSAO_APP = 'v1.2.0';   // manter igual a VERSAO em sw.js
+  var VERSAO_APP = 'v1.2.1';   // manter igual a VERSAO em sw.js
   var ITM = window.ITM, DB = window.DB, Sync = window.Sync, Auth = window.Auth, V = window.Validacao, Adaptadores = window.Adaptadores;
 
   var $ = function (s, el) { return (el || document).querySelector(s); };
@@ -139,22 +139,10 @@
     });
   }
 
-  /**
-   * Fase atual da frota ('1' ou '2'): a do cadastro, corrigida pelo último lançamento de giro/destruição
-   * feito neste aparelho (não cancelado) com data igual ou posterior à última inspeção do cadastro.
-   */
-  function faseAtual(codigo) {
+  /** Fase da frota pelo cadastro (o que a inspeção e o agente definiram). */
+  function faseCadastro(codigo) {
     var f = frotaPor(codigo);
-    var fase = f && String(f.fase) === '2' ? '2' : '1';
-    var desde = f && (f.ult_data || f.data) ? String(f.ult_data || f.data).slice(0, 10) : '';
-    return Promise.all([DB.todos('eventos'), DB.todos('cancelamentos')]).then(function (r) {
-      var canc = {}; r[1].forEach(function (c) { canc[c.id] = true; });
-      var evs = r[0].filter(function (e) {
-        return String(e.data.frota) === String(codigo) && !canc[e.id] && e.estado !== 'RECUSADA' && e.estado !== 'PROCESSADA' && e.data.data >= desde;
-      }).sort(function (a, b) { return (a.data.data + a.data.criado_em).localeCompare(b.data.data + b.data.criado_em); });
-      if (evs.length) fase = evs[evs.length - 1].data.tipo === 'GIRO' ? '2' : '1';
-      return fase;
-    });
+    return f && String(f.fase) === '2' ? '2' : '1';
   }
 
   function opcoesFrotaHtml() {
@@ -183,9 +171,9 @@
   function infoEvento() {
     var cod = $('#e-frota').value, f = frotaPor(cod), info = $('#e-info');
     if (!f) { info.textContent = ''; return; }
-    Promise.all([faseAtual(cod), ultimaInspecao(cod)]).then(function (r) {
-      info.textContent = f.modelo + ' · ' + (f.unidade || '—') + ' · agora: ' + (r[0] === '2' ? '2ª vida (girada)' : '1ª vida') +
-        ' · última inspeção: ' + (r[1] ? V.dataBR(r[1].data) + ', ' + fmt(r[1].horimetro) + ' h' : 'sem registro');
+    ultimaInspecao(cod).then(function (u) {
+      info.textContent = f.modelo + ' · ' + (f.unidade || '—') + ' · pela inspeção: ' + (faseCadastro(cod) === '2' ? '2ª vida (girada)' : '1ª vida') +
+        ' · última inspeção: ' + (u ? V.dataBR(u.data) + ', ' + fmt(u.horimetro) + ' h' : 'sem registro');
     });
   }
 
@@ -199,20 +187,20 @@
     $$('#form-evento .invalido').forEach(function (el) { el.classList.remove('invalido'); });
     btn.disabled = true;
     var liberar = function () { btn.disabled = false; };
-    Promise.all([faseAtual(v.frota), ultimaInspecao(v.frota)]).then(function (r) {
-      var res = V.validarEvento(v, { hoje: hoje(), fase: r[0], ultima: r[1] });
+    ultimaInspecao(v.frota).then(function (ultima) {
+      var res = V.validarEvento(v, { hoje: hoje(), fase: faseCadastro(v.frota), ultima: ultima });
       if (v.frota && !frota) res.erros.unshift({ campo: 'frota', msg: 'Frota fora do cadastro.' });
       if (res.erros.length) {
         res.erros.forEach(function (e) { var el = $('#e-' + e.campo); if (el) el.classList.add('invalido'); });
         return modal('Corrija antes de salvar', '<ul>' + res.erros.map(function (e) { return '<li>' + esc(e.msg) + '</li>'; }).join('') + '</ul>',
           [{ rotulo: 'Corrigir', valor: 'ok', classe: 'primario' }]);
       }
-      var rotulo = v.tipo === 'GIRO' ? 'GIRO' : 'DESTRUIÇÃO';
+      var rotulo = v.tipo === 'GIRO' ? 'GIRO' : v.tipo === 'DESTRUICAO' ? 'DESTRUIÇÃO' : 'INTERVENÇÃO';
       var resumo = '<p><b>' + rotulo + '</b> · frota <b>' + esc(v.frota) + '</b> · ' + V.dataBR(v.data) + ' · ' + fmt(ITM.horimetro(v.horimetro)) + ' h</p>';
       var pergunta = res.avisos.length
         ? modal('Confira os avisos', resumo + '<ul id="lista-avisos-evento">' + res.avisos.map(function (a) { return '<li>' + esc(a.msg) + '</li>'; }).join('') + '</ul>',
           [{ rotulo: 'Corrigir', valor: false, classe: 'secundario' }, { rotulo: 'Salvar mesmo assim', valor: true, classe: 'primario' }])
-        : modal('Confirmar lançamento', resumo + '<p>A fase da frota muda no dashboard na próxima atualização.</p>',
+        : modal('Confirmar lançamento', resumo + '<p>Quando a inspeção detectar o giro/troca desta frota, esta data e este horímetro passam a valer para ele.</p>',
           [{ rotulo: 'Voltar', valor: false, classe: 'secundario' }, { rotulo: 'Salvar', valor: true, classe: 'primario' }]);
       return pergunta.then(function (ok) {
         if (!ok) return;
@@ -451,11 +439,6 @@
     if (f) {
       var sim = String(f.fase) === '2';
       $$('input[name="girada"]').forEach(function (r) { r.checked = r.value === (sim ? 'SIM' : 'NÃO'); });
-      faseAtual(cod).then(function (fase) {   // giro/destruição lançado no aparelho e ainda não processado
-        if ($('#c-frota').value !== cod || fase === String(f.fase === '2' ? '2' : '1')) return;
-        $$('input[name="girada"]').forEach(function (r) { r.checked = r.value === (fase === '2' ? 'SIM' : 'NÃO'); });
-        atualizarPrevia();
-      });
     }
     var info = $('#info-frota');
     if (!f) { info.textContent = ''; }
@@ -586,8 +569,11 @@
       caixa.innerHTML = itens.map(function (i) {
         var d = i.data, c = canc[i.id], st = statusDe(i, c);
         if (i._evento) {
+          if (!c && i.estado === 'ENVIADA') st.extra = 'Aguardando a inspeção detectar o giro/troca desta frota.';
+          if (!c && i.estado === 'PROCESSADA') st.extra = 'Aplicada: data e horímetro usados no giro/troca detectado na inspeção.';
+          if (!c && i.estado === 'PROCESSADA') st.rotulo = 'Aplicada';
           return '<article class="item evento ' + (c ? 'cancelada' : '') + '" data-id="' + esc(i.id) + '">' +
-            '<div class="linha1"><span>' + (d.tipo === 'GIRO' ? '⟲ GIRO' : '⟲ DESTRUIÇÃO') + ' · Frota ' + esc(d.frota) + '</span>' +
+            '<div class="linha1"><span>⟲ ' + (d.tipo === 'GIRO' ? 'GIRO' : d.tipo === 'DESTRUICAO' ? 'DESTRUIÇÃO' : 'INTERVENÇÃO') + ' · Frota ' + esc(d.frota) + '</span>' +
               '<span class="status ' + st.classe + '">' + st.rotulo + '</span></div>' +
             '<div class="linha2">' + V.dataBR(d.data) + ' · ' + fmt(d.horimetro) + ' h · ' + esc(d.criado_por_nome || d.criado_por) +
               (d.avisos ? ' · ' + d.avisos + ' aviso(s)' : '') + '</div>' +
@@ -625,9 +611,9 @@
     DB.get('inspecoes', id).then(function (i) { return i || DB.get('eventos', id); }).then(function (i) {
       if (!i) return;
       var d = i.data, evento = id.indexOf('EV_') === 0;
-      var oque = evento ? (d.tipo === 'GIRO' ? 'lançamento de GIRO' : 'lançamento de DESTRUIÇÃO') : 'inspeção';
+      var oque = evento ? 'lançamento de intervenção' : 'inspeção';
       return modal(evento ? 'Cancelar lançamento' : 'Cancelar inspeção',
-        '<p>' + (evento ? '<b>' + (d.tipo === 'GIRO' ? 'GIRO' : 'DESTRUIÇÃO') + '</b> · ' : '') + 'Frota <b>' + esc(d.frota) + '</b> · ' + V.dataBR(d.data) + ' · ' +
+        '<p>' + (evento ? '<b>' + (d.tipo === 'GIRO' ? 'GIRO' : d.tipo === 'DESTRUICAO' ? 'DESTRUIÇÃO' : 'INTERVENÇÃO') + '</b> · ' : '') + 'Frota <b>' + esc(d.frota) + '</b> · ' + V.dataBR(d.data) + ' · ' +
           fmt(d.horimetro) + ' h · ' + esc(d.inspetor || d.criado_por_nome || d.criado_por) + '</p>' +
         '<p>Nada é apagado: fica registrado quem cancelou, quando e o motivo.' + (i.estado === 'PROCESSADA' ? ' <b>Este ' + oque + ' já está no dashboard e sai na próxima atualização.</b>' : '') + '</p>' +
         '<label>Motivo do cancelamento<textarea id="motivo-cancel" rows="3" required></textarea></label><p class="msg erro" id="msg-cancel"></p>',

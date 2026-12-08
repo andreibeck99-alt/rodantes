@@ -5,7 +5,7 @@ from pathlib import Path
 
 DATASETS = ["frotas", "ultimo_rodante", "padroes", "ciclos", "auditoria_resumo", "auditoria_achados", "resumo",
             "safra_frotas", "safra_trocas", "safra_padroes", "safra_resumo", "gerencial", "gerencial_grupos",
-            "prioridade_unidade", "agenda", "buchas"]
+            "prioridade_unidade", "agenda", "buchas", "intervencoes"]
 ap = argparse.ArgumentParser()
 for k in ("--laudo", "--entradas", "--saida", "--app"):
     ap.add_argument(k)

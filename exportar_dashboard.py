@@ -46,6 +46,9 @@ def main():
     ap.add_argument("--app", default=None)
     a = ap.parse_args()
     out = R.executar(a.laudo, a.entradas, app=a.app)
+    ULT = ["ultima_inspecao_data", "ultima_inspecao_horimetro", "ultima_inspecao_inspetor", "ultima_inspecao_origem",
+           "ultima_intervencao_data", "ultima_intervencao_horimetro", "ultima_intervencao_tipo",
+           "ultima_intervencao_situacao", "ultima_intervencao_obs", "ultima_intervencao_por"]
     os.makedirs(a.saida, exist_ok=True)
     codigo = [{"label": "rodantes_agente.py", "value": open(os.path.join(AQUI, "rodantes_agente.py"), encoding="utf-8").read(), "type": "code", "lang": "python"},
               {"label": "tabelas_itm.py", "value": open(os.path.join(AQUI, "tabelas_itm.py"), encoding="utf-8").read(), "type": "code", "lang": "python"},
@@ -68,7 +71,7 @@ def main():
             "horimetro_painel", "data_ultima_inspecao", "horas_no_ciclo", "indice_evento", "componente_governa",
             "pct_elo", "pct_bucha", "pct_passo", "pct_rol_inf", "pct_rol_sup", "pct_motriz",
             "h_planejado_painel", "horas_restantes", "horas_dia", "data_prevista", "base_planejamento", "kit_sugerido", "ciclo",
-            "h_meta_painel", "desvio_vs_meta_h"]
+            "h_meta_painel", "desvio_vs_meta_h"] + ULT
     fr = fr[cols]
     grava("frotas", rows(fr, {c: 0 for c in cols if c not in ("horas_dia",)} | {"horas_dia": 1}))
 
@@ -76,7 +79,7 @@ def main():
     vcols = ["frota", "modelo", "unidade", "frente", "ciclo", "situacao", "data_troca", "giro_h", "destr_h",
              "horas_giro", "horas_2a_vida", "vida_total", "ant_horas_giro", "ant_vida_total",
              "frente_vida", "unidade_vida", "empresa_vida", "frente_horas_giro", "unidade_horas_giro", "empresa_horas_giro",
-             "var_vs_ciclo_ant_%", "var_vs_frente_%", "var_vs_unidade_%", "var_vs_empresa_%"]
+             "var_vs_ciclo_ant_%", "var_vs_frente_%", "var_vs_unidade_%", "var_vs_empresa_%"] + ULT
     vis = vis[vcols].rename(columns={"var_vs_ciclo_ant_%": "var_ciclo_ant", "var_vs_frente_%": "var_frente",
                                      "var_vs_unidade_%": "var_unidade", "var_vs_empresa_%": "var_empresa"})
     grava("ultimo_rodante", rows(vis, {c: 0 for c in vis.columns}))
@@ -148,7 +151,7 @@ def main():
     pcols = ["frota", "modelo", "unidade", "frente", "fase", "proximo_evento", "prioridade", "ordem_prioridade", "horimetro_painel",
              "data_ultima_inspecao", "indice_evento", "componente_governa", "pct_elo", "pct_bucha", "pct_passo",
              "h_meta_painel", "desvio_vs_meta_h", "h_planejado_painel", "horas_restantes", "horas_dia", "data_prevista", "base_planejamento",
-             "horas_safra", "horas_dia_safra", "inspecoes_safra", "giros_safra", "trocas_safra"]
+             "horas_safra", "horas_dia_safra", "inspecoes_safra", "giros_safra", "trocas_safra"] + ULT
     grava("safra_frotas", rows(ps[pcols], {c: 0 for c in pcols if c not in ("horas_dia", "horas_dia_safra")} | {"horas_dia": 1, "horas_dia_safra": 1}))
     tv = sf["trocas"].rename(columns={"var_vs_ciclo_ant_%": "var_ciclo_ant", "var_vs_frente_%": "var_frente",
                                       "var_vs_unidade_%": "var_unidade", "var_vs_empresa_%": "var_empresa"})
@@ -212,6 +215,8 @@ def main():
     agd = [dict(semana="ATRASADO", rotulo="Vencidos", giros=int(venc["proximo_evento"].str.startswith("GIRO").sum()),
                 trocas=int((~venc["proximo_evento"].str.startswith("GIRO")).sum()), frotas=", ".join(venc["frota"]))] + ag
     grava("agenda", rows(pd.DataFrame(agd)))
+    # intervencoes registradas pela equipe de rodantes no app (o tipo que vale e o detectado na inspecao)
+    grava("intervencoes", rows(out["intervencoes"], {"horimetro_painel": 0}))
     bu = out["buchas"].copy()
     bu["n"] = range(1, len(bu) + 1)
     grava("buchas", rows(bu, {"horas_no_ciclo": 0, "pct_bucha_pior": 0, "pct_elo": 0, "horimetro": 0, "inicio_ciclo_h": 0, "bucha_le": 1, "bucha_ld": 1}))

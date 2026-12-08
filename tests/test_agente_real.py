@@ -165,20 +165,24 @@ def test_sincronizar_com_agente_real(api, tmp_path, monkeypatch):
     chamar(api, "/api/inspetores", {"matricula": "900", "inspetor": {"matricula": "102", "nome": "Fictício 102", "perfil": "INSPETOR",
                                                                      "sal": "s", "pin_hash": "0" * 64, "ativo": False}})
 
-    # equipe de rodantes lança no app: um evento válido para a 9003 e um (cancelado) para a 9501
-    ult_9003 = [r for r in linhas if r["frota"] == "9003"][-1]
-    tipo_9003 = "DESTRUICAO" if ult_9003["girada"] == "SIM" else "GIRO"
-    fase_esperada_9003 = "1" if tipo_9003 == "DESTRUICAO" else "2"
-    d_ev = (date.fromisoformat(ult_9003["data"]) + timedelta(days=5)).isoformat()
+    # equipe de rodantes informa QUANDO fez a intervenção. 9003: giro que a inspeção detecta entre duas inspeções;
+    # 9501: intervenção depois da última inspeção (nada detectado ainda); 9002: lançamento cancelado
+    h9003 = [r for r in linhas if r["frota"] == "9003"]
+    k = next(n for n in range(1, len(h9003)) if h9003[n]["girada"] == "SIM" and h9003[n - 1]["girada"] == "NÃO")
+    ant, det = h9003[k - 1], h9003[k]
+    d_giro = (date.fromisoformat(ant["data"]) + timedelta(days=3)).isoformat()
+    h_giro = ant["horimetro"] + 40.0
 
     def evento(frota, tipo, dia, h, ts):
         i = f"EV_{frota}_{dia}_{ts}"
         return {"id": i, "autor": "101", "data": {"id": i, "tipo": tipo, "frota": frota, "data": dia, "horimetro": float(h),
                                                     "obs": "lançado pela equipe de rodantes", "criado_em": f"{dia}T12:00:00Z",
                                                     "criado_por": "101", "origem": "PWA", "status": "PENDENTE"}}
-    ev_ok = evento("9003", tipo_9003, d_ev, ult_9003["horimetro"] + 80, 1)
-    ev_errado = evento("9501", "GIRO" if ult_9501["girada"] != "SIM" else "DESTRUICAO", d_ev, ult_9501["horimetro"] + 80, 2)
-    assert len(chamar(api, "/api/eventos", {"registros": [ev_ok, ev_errado]})["aceitos"]) == 2
+    ev_ok = evento("9003", "GIRO", d_giro, h_giro, 1)
+    d_futuro = (date.fromisoformat(ult_9501["data"]) + timedelta(days=20)).isoformat()   # fora da tolerância de 7 dias
+    ev_espera = evento("9501", "", d_futuro, ult_9501["horimetro"] + 80, 2)
+    ev_errado = evento("9002", "GIRO", d_giro, h_giro, 3)
+    assert len(chamar(api, "/api/eventos", {"registros": [ev_ok, ev_espera, ev_errado]})["aceitos"]) == 3
     chamar(api, "/api/cancelamentos", {"matricula": "900", "cancelamento": {
         "autor": "101", "id": ev_errado["id"], "cancelado_por": "900", "motivo_cancelamento": "frota errada"}})
 
@@ -234,19 +238,37 @@ def test_sincronizar_com_agente_real(api, tmp_path, monkeypatch):
     assert float(linha["elevador_le"]) == 2.5 and float(linha["elevador_ld"]) == 3.25
     assert linha["obs_elevador"] == "corrente do elevador soltando"
 
-    # evento do app mudou a fase da 9003 no planejamento e no cadastro publicado; o cancelado não mexeu na 9501
-    plan = pd.read_excel(ag / "saida" / "Base_Rodantes.xlsx", sheet_name="Planejamento").astype({"frota": str}).set_index("frota")
-    assert str(plan.loc["9003", "fase"]).startswith(fase_esperada_9003), plan.loc["9003", "fase"]
-    assert cad["9003"]["fase"] == fase_esperada_9003
-    assert cad["9501"]["fase"] == ("2" if ult_9501["girada"] == "SIM" else "1")
+    # intervenção do app: data/horímetro do giro que a INSPEÇÃO detectou; tipo e fase continuam os da inspeção
     ev_bd = pd.read_excel(ag / "saida" / "Base_Rodantes.xlsx", sheet_name="BD_Eventos")
-    assert (ev_bd["os"].astype(str) == f"APP:{ev_ok['id']}").sum() == 1
-    assert not (ev_bd["os"].astype(str) == f"APP:{ev_errado['id']}").any()
-    st_ev = chamar(api, "/api/status", {"ids": [ev_ok["id"], ev_errado["id"]], "chaves": []})["inspecoes"]
-    assert st_ev[ev_ok["id"]]["status"] == "PROCESSADO" and st_ev[ev_errado["id"]]["status"] == "PENDENTE"
+    giro = ev_bd[ev_bd["os"].astype(str).str.contains(f"APP:{ev_ok['id']}", regex=False)]
+    assert len(giro) == 1 and giro.iloc[0]["tipo"] == "GIRO" and giro.iloc[0]["fonte"] == "INSPECAO+APP"
+    assert float(giro.iloc[0]["horimetro"]) == h_giro and str(giro.iloc[0]["data"])[:10] == d_giro
+    assert not ev_bd["os"].astype(str).str.contains(ev_espera["id"], regex=False).any()   # não cria evento
+    assert not ev_bd["os"].astype(str).str.contains(ev_errado["id"], regex=False).any()   # cancelado
+    assert cad["9501"]["fase"] == ("2" if ult_9501["girada"] == "SIM" else "1")          # fase segue a inspeção
+    st_ev = chamar(api, "/api/status", {"ids": [ev_ok["id"], ev_espera["id"], ev_errado["id"]], "chaves": []})["inspecoes"]
+    assert st_ev[ev_ok["id"]]["status"] == "PROCESSADO"
+    assert st_ev[ev_espera["id"]]["status"] == "PENDENTE" and st_ev[ev_errado["id"]]["status"] == "PENDENTE"
+
+    # dashboard: lista de intervenções e, por frota, última inspeção e última intervenção (planejamento e histórico)
+    iv = {r["id"]: r for r in json.loads((dash / "intervencoes.json").read_text(encoding="utf-8"))["rows"]}
+    assert set(iv) == {ev_ok["id"], ev_espera["id"]}                                     # cancelada não aparece
+    assert iv[ev_ok["id"]]["situacao"] == "APLICADA" and iv[ev_ok["id"]]["tipo_detectado"] == "GIRO"
+    assert iv[ev_espera["id"]]["situacao"] == "AGUARDANDO INSPEÇÃO"
+    fr = {r["frota"]: r for r in json.loads((dash / "frotas.json").read_text(encoding="utf-8"))["rows"]}
+    assert fr["9001"]["ultima_inspecao_data"] == d1 and fr["9001"]["ultima_inspecao_origem"] == "APP"
+    assert fr["9501"]["ultima_intervencao_data"] == d_futuro and fr["9501"]["ultima_intervencao_situacao"] == "AGUARDANDO INSPEÇÃO"
+    assert fr["9003"]["ultima_intervencao_tipo"] == "GIRO" and fr["9003"]["ultima_intervencao_situacao"] == "APLICADA"
+    assert fr["9002"]["ultima_intervencao_data"] is None                                 # só tinha a cancelada
+    for ds in ("safra_frotas", "ultimo_rodante"):
+        linha = json.loads((dash / f"{ds}.json").read_text(encoding="utf-8"))["rows"][0]
+        assert "ultima_inspecao_data" in linha and "ultima_intervencao_situacao" in linha, ds
+    plan_x = pd.read_excel(ag / "saida" / "Base_Rodantes.xlsx", sheet_name="Planejamento")
+    assert {"ultima_inspecao_data", "ultima_intervencao_data", "ultima_intervencao_situacao"} <= set(plan_x.columns)
 
     leia = (dash / "LEIAME_ATUALIZACAO.txt").read_text(encoding="utf-8")
     assert "INSPEÇÕES NOVAS (2)" in leia and "CANCELADAS APLICADAS (2)" in leia and "horímetro digitado errado" in leia
-    assert "GIRO / DESTRUIÇÃO LANÇADOS NO APP (1)" in leia and "Frota 9003" in leia
+    assert "INTERVENÇÕES DO APP APLICADAS – data/horímetro do giro/troca detectado na inspeção (1)" in leia
+    assert "AGUARDANDO A INSPEÇÃO DETECTAR O GIRO/TROCA (1)" in leia and "Frota 9501" in leia
     assert "Cadastro publicado para os aparelhos: 4 frotas." in leia
     assert isinstance(achados, str)

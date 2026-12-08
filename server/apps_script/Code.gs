@@ -206,7 +206,7 @@ function validarEvento(reg) {
   if (!d || typeof d !== 'object') return 'evento sem dados';
   if (d.id !== undefined && d.id !== null && d.id !== id) return 'id do evento diferente do id do registro';
   if (d.criado_por !== undefined && String(d.criado_por) !== String(reg.autor)) return 'criado_por diferente do autor';
-  if (d.tipo !== 'GIRO' && d.tipo !== 'DESTRUICAO') return 'tipo deve ser GIRO ou DESTRUICAO';
+  if (d.tipo && d.tipo !== 'GIRO' && d.tipo !== 'DESTRUICAO') return 'tipo deve ser GIRO, DESTRUICAO ou vazio';   // informativo
   if (!d.frota) return 'falta frota';
   if (typeof d.data !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(d.data)) return 'data inválida';
   if (typeof d.horimetro !== 'number' || !isFinite(d.horimetro)) return 'horímetro inválido';
