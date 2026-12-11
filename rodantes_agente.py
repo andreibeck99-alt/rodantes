@@ -1097,9 +1097,13 @@ def aplicar_intervencoes_app(ev, iv, achados, d=None):
     """Intervencoes do app (quando o giro/troca foi feito):
     1. com giro/troca DETECTADO NA INSPECAO da mesma frota na janela (inspecao anterior - 7 dias ate a inspecao
        que detectou + 7 dias): a data e o horimetro lancados passam a valer para o evento; o TIPO e o da inspecao;
+    1b. deteccao mais tarde: o PRIMEIRO giro/troca detectado pela inspecao depois da intervencao, se for do mesmo
+       tipo, confirma a intervencao mesmo fora da janela (a inspecao demorou a marcar) - vale a data lancada;
     2. sem deteccao: a intervencao CRIA o evento com o tipo lancado (sem tipo, deduzido pela fase da frota), como
-       uma OS sem confirmacao. Quando a inspecao seguinte detectar o giro/troca, ele casa com a intervencao (regra 1)
-       e nao duplica."""
+       uma OS sem confirmacao. Quando a inspecao seguinte detectar o giro/troca, ele casa com a intervencao (regra 1/1b)
+       e nao duplica.
+    Nos casos 1b e 2, inspecoes feitas depois da intervencao que ainda contradizem o lancamento (GIRADA = NAO depois
+    de um giro, GIRADA = SIM depois de uma destruicao) geram alerta no auditor."""
     if iv is None or not len(iv):
         return ev
     ev = ev.copy() if ev is not None and len(ev) else pd.DataFrame(columns=["frota", "tipo", "data", "horimetro", "fonte", "os"])
@@ -1107,13 +1111,48 @@ def aplicar_intervencoes_app(ev, iv, achados, d=None):
         ev["app_id"] = ""
     ev["app_id"] = ev["app_id"].fillna("")
     aplicadas, criadas, novos = 0, 0, []
+    sete = pd.Timedelta(days=7)
+
+    def contradicoes(x, tipo, ate=None):
+        """Inspecoes da frota depois da intervencao (e antes da deteccao que a confirmou) que contradizem o tipo."""
+        if d is None or "girada" not in d.columns:
+            return
+        g = d[(d["frota"] == x["frota"]) & d["h_valido"] & (d["data"] > x["data"])]
+        if ate is not None:
+            g = g[g["data"] < ate]
+        # so ate o proximo giro/troca da frota (depois dele a GIRADA muda de sentido)
+        prox = ev[(ev["frota"] == x["frota"]) & (ev["data"] > x["data"]) & (ev["app_id"] != x["id"])]
+        if len(prox):
+            g = g[g["data"] < prox["data"].min()]
+        errado = "NÃO" if tipo == "GIRO" else "SIM"
+        g = g[g["girada"] == errado].sort_values("data")
+        if len(g):
+            datas = ", ".join(f"{t:%d/%m/%Y}" for t in g["data"].head(5)) + (" …" if len(g) > 5 else "")
+            achados.append(("2-Zerar/OS", "ALERTA", x["frota"], x["id"],
+                            f"{tipo} lançado no app em {x['data']:%d/%m/%Y}, mas {len(g)} inspeção(ões) depois dele ainda marcam "
+                            f"GIRADA = {errado} ({datas}) – conferir o lançamento ou o apontamento da inspeção"))
+
     for _, x in iv.sort_values("data").iterrows():
         cand = ev[(ev["frota"] == x["frota"]) & ev["fonte"].astype(str).str.contains("INSPECAO") & (ev["app_id"] == "")]
+        tardia = None
         if "data_ant" in ev.columns and len(cand):
-            cand = cand[(cand["data_ant"] - pd.Timedelta(days=7) <= x["data"]) & (x["data"] <= cand["data_det"] + pd.Timedelta(days=7))]
+            janela = cand[(cand["data_ant"] - sete <= x["data"]) & (x["data"] <= cand["data_det"] + sete)]
+            if not len(janela):
+                # 1b: primeiro giro/troca detectado depois da intervencao, do mesmo tipo
+                depois = cand[cand["data_det"] + sete >= x["data"]].sort_values("data_det")
+                if len(depois) and (not x["tipo"] or depois.iloc[0]["tipo"] == x["tipo"]):
+                    tardia = depois.iloc[0]
+                    janela = depois.iloc[[0]]
+            cand = janela
+        else:
+            cand = cand.iloc[0:0]
         if len(cand):
             mesmo = cand[cand["tipo"] == x["tipo"]] if x["tipo"] else cand
             k = (mesmo if len(mesmo) else cand).index[0]
+            if tardia is not None:
+                achados.append(("2-Zerar/OS", "INFO", x["frota"], x["id"],
+                                f"{ev.at[k, 'tipo']} lançado no app em {x['data']:%d/%m/%Y} confirmado pela inspeção de "
+                                f"{ev.at[k, 'data_det']:%d/%m/%Y} ({(ev.at[k, 'data_det'] - x['data']).days} dias depois) – vale a data lançada"))
             if x["tipo"] and x["tipo"] != ev.at[k, "tipo"]:
                 achados.append(("2-Zerar/OS", "ALERTA", x["frota"], x["id"],
                                 f"Intervenção de {x['data']:%d/%m/%Y} lançada no app como {x['tipo']}, mas a inspeção detectou "
@@ -1124,6 +1163,8 @@ def aplicar_intervencoes_app(ev, iv, achados, d=None):
             ev.at[k, "fonte"] = f"{ev.at[k, 'fonte']}+APP"
             ev.at[k, "app_id"] = x["id"]
             ev.at[k, "os"] = f"{ev.at[k, 'os']} | APP:{x['id']}" if str(ev.at[k, "os"] or "") else f"APP:{x['id']}"
+            if tardia is not None:
+                contradicoes(x, ev.at[k, "tipo"], ate=ev.at[k, "data_det"])
             aplicadas += 1
             continue
         # sem deteccao na inspecao: vale o lancamento
@@ -1141,6 +1182,7 @@ def aplicar_intervencoes_app(ev, iv, achados, d=None):
         achados.append(("2-Zerar/OS", "ALERTA", x["frota"], x["id"],
                         f"{tipo} lançado no app em {x['data']:%d/%m/%Y} ({x['horimetro_painel']:,.0f} h) aplicado sem confirmação nas inspeções "
                         f"– conferir na próxima inspeção".replace(",", ".")))
+        contradicoes(x, tipo)
         criadas += 1
     if novos:
         ev = pd.concat([ev, pd.DataFrame(novos)], ignore_index=True)

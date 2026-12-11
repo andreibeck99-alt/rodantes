@@ -15,7 +15,7 @@ O que ele acrescenta:
   anterior − 7 dias até a que detectou + 7 dias), a data e o horímetro lançados passam a valer para ele e vale o
   tipo da inspeção (**CONFIRMADA PELA INSPEÇÃO**). Sem detecção, **a intervenção cria o evento** com o tipo lançado
   e a fase da frota muda (**SEM CONFIRMAÇÃO DA INSPEÇÃO**); sem tipo, deduzido pela fase (1ª vida = giro,
-  2ª vida = destruição). Quando a inspeção seguinte detectar, casa com a intervenção e não duplica.
+  2ª vida = destruição). Quando uma inspeção posterior detectar o mesmo giro/troca (mesmo semanas depois), confirma a intervenção, vale a data lançada e não duplica. Se inspeções feitas depois da intervenção ainda contradizem o lançamento (GIRADA = NÃO após giro, SIM após destruição), o auditor recebe um alerta. Intervenção com data anterior às últimas inspeções: o zeramento fica na data lançada e as inspeções seguintes passam para a nova vida.
 - `mesclar_base_app()` guarda a lista `eventos` na base (só acrescenta).
 - Por frota, em Planejamento / Safra / Último rodante: `ultima_inspecao_*` e `ultima_intervencao_*`.
 - Dataset novo `intervencoes.json` (+ aba `Intervencoes_App` no Excel).
