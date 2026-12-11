@@ -23,18 +23,21 @@ O que ele acrescenta:
 
 Com o laudo real e sem intervenções, os 17 JSON saem idênticos aos da versão do Projeto.
 
-## 2. `importar_planilha.py` (Projeto)
-Ler também a aba **`eventos`** da planilha (A1:L: id, autor, frota, tipo, data, horimetro, obs, status,
-recebido_em, processado_em, aparelho, json) e gravar em `leitura.json` a chave:
+## 2. Ler a aba `eventos` – `importar_eventos.py` (não precisa mexer no `importar_planilha.py`)
+O `importar_planilha.py` do Projeto continua como está. Depois dele, a rotina lê a faixa `eventos!A1:L`
+com o conector Google Sheets, grava o resultado em `eventos_aba.json` e roda:
 
-```json
-"eventos": [{"id": "EV_<frota>_<data>_<ts>", "autor": "<matricula>", "data": { ...objeto da coluna json... , "status": "<coluna status>"}}]
+```bash
+python3 importar_eventos.py eventos_aba.json leitura.json
 ```
 
-Os cancelamentos de intervenção já vêm na aba `cancelamentos`, com a mesma chave `<autor>__<id>`.
+Isso acrescenta a `leitura.json` a chave `"eventos": [{"id", "autor", "data": {...coluna json..., "status"}}]`.
+Se a aba não existir ou estiver vazia, grava `"eventos": []` e segue. Os cancelamentos de intervenção já vêm na
+aba `cancelamentos`, com a chave `<autor>__<id>`. O script fica público em
+`https://raw.githubusercontent.com/andreibeck99-alt/rodantes/main/integracao/importar_eventos.py`.
 
 ## 3. Rotina diária (passos)
-- Passo 2: ler também a aba `eventos`.
+- Passo 2: ler também a aba `eventos` e rodar `importar_eventos.py` (item 2).
 - Passo 5: subir **18** JSON (os 17 + `intervencoes.json`) e atualizar `datasets/intervencoes`.
 - Passo 6: marcar como PROCESSADO (colunas `status` e `processado_em` da aba `eventos`) as intervenções de
   `intervencoes.json` com situação CONFIRMADA PELA INSPEÇÃO ou SEM CONFIRMAÇÃO DA INSPEÇÃO.
