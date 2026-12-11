@@ -11,9 +11,11 @@ O patch foi feito sobre a versão do Projeto gerada em 08/12/2026 11:22 (a que v
 dashboard). Se o Projeto mudou depois, aplicar à mão: são blocos independentes.
 
 O que ele acrescenta:
-- `intervencoes_app()` / `aplicar_intervencoes_app()`: a data e o horímetro lançados passam a valer para o
-  giro/troca **detectado na inspeção** (janela: inspeção anterior − 7 dias até a que detectou + 7 dias).
-  O tipo e a fase continuam os da inspeção. Sem detecção, nada muda.
+- `intervencoes_app()` / `aplicar_intervencoes_app()`: se a inspeção detectou o giro/troca (janela: inspeção
+  anterior − 7 dias até a que detectou + 7 dias), a data e o horímetro lançados passam a valer para ele e vale o
+  tipo da inspeção (**CONFIRMADA PELA INSPEÇÃO**). Sem detecção, **a intervenção cria o evento** com o tipo lançado
+  e a fase da frota muda (**SEM CONFIRMAÇÃO DA INSPEÇÃO**); sem tipo, deduzido pela fase (1ª vida = giro,
+  2ª vida = destruição). Quando a inspeção seguinte detectar, casa com a intervenção e não duplica.
 - `mesclar_base_app()` guarda a lista `eventos` na base (só acrescenta).
 - Por frota, em Planejamento / Safra / Último rodante: `ultima_inspecao_*` e `ultima_intervencao_*`.
 - Dataset novo `intervencoes.json` (+ aba `Intervencoes_App` no Excel).
@@ -34,11 +36,15 @@ Os cancelamentos de intervenção já vêm na aba `cancelamentos`, com a mesma c
 ## 3. Rotina diária (passos)
 - Passo 2: ler também a aba `eventos`.
 - Passo 5: subir **18** JSON (os 17 + `intervencoes.json`) e atualizar `datasets/intervencoes`.
-- Passo 6: marcar como PROCESSADO (colunas `status` e `processado_em` da aba `eventos`) **só** as intervenções
-  com `situacao = APLICADA` em `intervencoes.json`; as "AGUARDANDO INSPEÇÃO" ficam como estão.
+- Passo 6: marcar como PROCESSADO (colunas `status` e `processado_em` da aba `eventos`) as intervenções de
+  `intervencoes.json` com situação CONFIRMADA PELA INSPEÇÃO ou SEM CONFIRMAÇÃO DA INSPEÇÃO.
 
 ## 4. Dashboard
 Já preparado: fonte `intervencoes`, seção "Intervenções da equipe de rodantes" (aba Inspeções) e colunas de
 última inspeção lançada / última intervenção no Planejamento e no Último rodante. A última inspeção é
 calculada na própria página a partir de `inspecoes`, então já aparece; a intervenção aparece quando a rotina
 começar a enviar `intervencoes.json`.
+
+## 5. Apps Script (servidor do app)
+Publicar a versão atual de `server/apps_script/Code.gs` (Implantar → Gerenciar implantações → ✏️ → Nova versão).
+Sem ela o app mostra "Operação desconhecida: eventos" e as intervenções ficam na fila do celular (não se perdem).

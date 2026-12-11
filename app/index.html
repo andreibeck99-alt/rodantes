@@ -104,8 +104,8 @@
     <section id="tela-evento" class="tela" hidden>
       <div class="barra-voltar"><button class="btn secundario" data-ir="inicio" type="button">← Voltar</button><h1>Intervenção</h1></div>
       <form id="form-evento" class="cartao" novalidate autocomplete="off">
-        <p class="dica">Registre <b>quando</b> a equipe fez o giro ou a troca da corrente. Se foi giro ou destruição, o dashboard segue o que a inspeção detectar.</p>
-        <div><strong>O que foi feito? <small>(opcional)</small></strong>
+        <p class="dica">Registre o giro ou a troca da corrente que a equipe fez. Vale na próxima atualização do dashboard, mesmo antes da inspeção.</p>
+        <div><strong>O que foi feito?</strong>
           <div class="opcoes" role="radiogroup" aria-label="Tipo de lançamento">
             <label><input type="radio" name="tipo" value="GIRO"><span>GIRO<br><small>pino e bucha</small></span></label>
             <label><input type="radio" name="tipo" value="DESTRUICAO"><span>DESTRUIÇÃO<br><small>corrente nova</small></span></label>
@@ -119,7 +119,7 @@
         </div>
         <label>Observação<textarea name="obs" id="e-obs" rows="3" placeholder="Ex.: OS 12345, giro feito na oficina, corrente da frota 600xx…"></textarea></label>
         <button class="btn primario grande" type="submit" id="btn-salvar-evento">Salvar lançamento</button>
-        <p class="dica">Quando a inspeção detectar o giro/troca desta frota, a data e o horímetro lançados aqui passam a valer para ele. Para corrigir, o responsável cancela e você lança de novo.</p>
+        <p class="dica">Se a inspeção detectar o giro/troca desta frota, vale o tipo da inspeção com a data e o horímetro lançados aqui. Para corrigir, o responsável cancela e você lança de novo.</p>
       </form>
     </section>
 

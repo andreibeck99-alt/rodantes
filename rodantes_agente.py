@@ -1082,58 +1082,90 @@ def intervencoes_app(d, caminho, achados):
     return pd.DataFrame(out)
 
 
-def aplicar_intervencoes_app(ev, iv, achados):
-    """Para cada intervencao do app, procura o giro/troca DETECTADO NA INSPECAO da mesma frota cuja janela
-    (inspecao anterior - 7 dias ate a inspecao que detectou + 7 dias) contem a data lancada. Achando, a data e o
-    horimetro lancados passam a valer para o evento (janela 0); o TIPO continua o da inspecao. Sem evento
-    detectado, nada muda: a intervencao fica aguardando a proxima inspecao (o app a mantem e ela e reavaliada)."""
-    if iv is None or not len(iv) or ev is None or not len(ev):
-        for _, x in (iv.iterrows() if iv is not None and len(iv) else []):
-            achados.append(("2-Zerar/OS", "INFO", x["frota"], x["id"],
-                            f"Intervenção lançada no app em {x['data']:%d/%m/%Y} ainda sem giro/troca detectado nas inspeções – aguardando a próxima inspeção"))
+def tipo_pela_fase(d, frota, data, ev):
+    """Tipo provavel de uma intervencao sem tipo: GIRO se a frota estava na 1a vida, DESTRUICAO se ja girada
+    (ultimo evento antes da data, senao o campo GIRADA da ultima inspecao antes da data)."""
+    if ev is not None and len(ev):
+        e = ev[(ev["frota"] == frota) & (ev["data"] <= data)].sort_values("data")
+        if len(e):
+            return "DESTRUICAO" if e.iloc[-1]["tipo"] == "GIRO" else "GIRO"
+    g = d[(d["frota"] == frota) & (d["data"] <= data)].sort_values(["data", "horimetro"])
+    return "DESTRUICAO" if len(g) and g.iloc[-1]["girada"] == "SIM" else "GIRO"
+
+
+def aplicar_intervencoes_app(ev, iv, achados, d=None):
+    """Intervencoes do app (quando o giro/troca foi feito):
+    1. com giro/troca DETECTADO NA INSPECAO da mesma frota na janela (inspecao anterior - 7 dias ate a inspecao
+       que detectou + 7 dias): a data e o horimetro lancados passam a valer para o evento; o TIPO e o da inspecao;
+    2. sem deteccao: a intervencao CRIA o evento com o tipo lancado (sem tipo, deduzido pela fase da frota), como
+       uma OS sem confirmacao. Quando a inspecao seguinte detectar o giro/troca, ele casa com a intervencao (regra 1)
+       e nao duplica."""
+    if iv is None or not len(iv):
         return ev
-    ev = ev.copy()
+    ev = ev.copy() if ev is not None and len(ev) else pd.DataFrame(columns=["frota", "tipo", "data", "horimetro", "fonte", "os"])
     if "app_id" not in ev.columns:
         ev["app_id"] = ""
     ev["app_id"] = ev["app_id"].fillna("")
-    aplicadas = 0
+    aplicadas, criadas, novos = 0, 0, []
     for _, x in iv.sort_values("data").iterrows():
         cand = ev[(ev["frota"] == x["frota"]) & ev["fonte"].astype(str).str.contains("INSPECAO") & (ev["app_id"] == "")]
         if "data_ant" in ev.columns and len(cand):
             cand = cand[(cand["data_ant"] - pd.Timedelta(days=7) <= x["data"]) & (x["data"] <= cand["data_det"] + pd.Timedelta(days=7))]
-        if not len(cand):
-            achados.append(("2-Zerar/OS", "INFO", x["frota"], x["id"],
-                            f"Intervenção lançada no app em {x['data']:%d/%m/%Y} ainda sem giro/troca detectado nas inspeções – aguardando a próxima inspeção"))
+        if len(cand):
+            mesmo = cand[cand["tipo"] == x["tipo"]] if x["tipo"] else cand
+            k = (mesmo if len(mesmo) else cand).index[0]
+            if x["tipo"] and x["tipo"] != ev.at[k, "tipo"]:
+                achados.append(("2-Zerar/OS", "ALERTA", x["frota"], x["id"],
+                                f"Intervenção de {x['data']:%d/%m/%Y} lançada no app como {x['tipo']}, mas a inspeção detectou "
+                                f"{ev.at[k, 'tipo']} – vale a inspeção; revisar o lançamento"))
+            ev.at[k, "data"] = x["data"]
+            ev.at[k, "horimetro"] = x["horimetro"]
+            ev.at[k, "janela_h"] = 0
+            ev.at[k, "fonte"] = f"{ev.at[k, 'fonte']}+APP"
+            ev.at[k, "app_id"] = x["id"]
+            ev.at[k, "os"] = f"{ev.at[k, 'os']} | APP:{x['id']}" if str(ev.at[k, "os"] or "") else f"APP:{x['id']}"
+            aplicadas += 1
             continue
-        mesmo = cand[cand["tipo"] == x["tipo"]] if x["tipo"] else cand
-        k = (mesmo if len(mesmo) else cand).index[0]
-        if x["tipo"] and x["tipo"] != ev.at[k, "tipo"]:
+        # sem deteccao na inspecao: vale o lancamento
+        tipo = x["tipo"]
+        if not tipo:
+            tipo = tipo_pela_fase(d, x["frota"], x["data"], ev) if d is not None else "GIRO"
             achados.append(("2-Zerar/OS", "ALERTA", x["frota"], x["id"],
-                            f"Intervenção de {x['data']:%d/%m/%Y} lançada no app como {x['tipo']}, mas a inspeção detectou "
-                            f"{ev.at[k, 'tipo']} – vale a inspeção; revisar o lançamento"))
-        ev.at[k, "data"] = x["data"]
-        ev.at[k, "horimetro"] = x["horimetro"]
-        ev.at[k, "janela_h"] = 0
-        ev.at[k, "fonte"] = f"{ev.at[k, 'fonte']}+APP"
-        ev.at[k, "app_id"] = x["id"]
-        ev.at[k, "os"] = f"{ev.at[k, 'os']} | APP:{x['id']}" if str(ev.at[k, "os"] or "") else f"APP:{x['id']}"
-        aplicadas += 1
-    if aplicadas:
-        achados.append(("2-Zerar/OS", "INFO", "APP", "", f"{aplicadas} intervenção(ões) do app aplicada(s): data e horímetro do giro/troca detectado na inspeção"))
+                            f"Intervenção de {x['data']:%d/%m/%Y} lançada sem tipo – considerado {tipo} pela fase da frota; revisar o lançamento"))
+        g = d[d["frota"] == x["frota"]].sort_values("data") if d is not None else pd.DataFrame()
+        u = g.iloc[-1] if len(g) else {}
+        novos.append(dict(frota=x["frota"], tipo=tipo, fonte="APP", data=x["data"], horimetro=x["horimetro"], h_fonte="APP",
+                          janela_h=0, os=f"APP:{x['id']}", app_id=x["id"], materiais="",
+                          frente=u.get("frente_curta", "") if len(g) else "", unidade=u.get("unidade", "") if len(g) else "",
+                          modelo=u.get("modelo") if len(g) else None))
+        achados.append(("2-Zerar/OS", "ALERTA", x["frota"], x["id"],
+                        f"{tipo} lançado no app em {x['data']:%d/%m/%Y} ({x['horimetro_painel']:,.0f} h) aplicado sem confirmação nas inspeções "
+                        f"– conferir na próxima inspeção".replace(",", ".")))
+        criadas += 1
+    if novos:
+        ev = pd.concat([ev, pd.DataFrame(novos)], ignore_index=True)
+    if aplicadas or criadas:
+        achados.append(("2-Zerar/OS", "INFO", "APP", "", f"Intervenções do app: {aplicadas} confirmada(s) pela inspeção (data e horímetro do giro/troca "
+                        f"detectado) e {criadas} aplicada(s) sem confirmação da inspeção"))
     return ev.sort_values(["frota", "horimetro"]).reset_index(drop=True)
 
 
 def tabela_intervencoes(iv, ev):
-    """Intervencoes do app com a situacao: APLICADA (data/horimetro usados no giro/troca detectado na inspecao)
-    ou AGUARDANDO INSPECAO. O tipo que vale e o detectado na inspecao; o informado fica registrado."""
+    """Intervencoes do app com a situacao: CONFIRMADA PELA INSPEÇÃO (data/horimetro usados no giro/troca detectado
+    na inspecao; o tipo e o da inspecao) ou SEM CONFIRMAÇÃO DA INSPEÇÃO (o evento foi criado pelo lancamento)."""
     cols = ["frota", "data", "horimetro_painel", "situacao", "tipo_detectado", "tipo_informado", "obs", "lancado_por", "lancado_em", "id"]
     if iv is None or not len(iv):
         return pd.DataFrame(columns=cols)
-    det = {}
+    det, conf = {}, set()
     if ev is not None and len(ev) and "app_id" in ev.columns:
-        det = {r["app_id"]: r["tipo"] for _, r in ev.iterrows() if r.get("app_id")}
+        for _, r in ev.iterrows():
+            if r.get("app_id"):
+                det[r["app_id"]] = r["tipo"]
+                if "INSPECAO" in str(r.get("fonte", "")):
+                    conf.add(r["app_id"])
     t = iv.copy()
-    t["situacao"] = ["APLICADA" if i in det else "AGUARDANDO INSPEÇÃO" for i in t["id"]]
+    t["situacao"] = ["CONFIRMADA PELA INSPEÇÃO" if i in conf else ("SEM CONFIRMAÇÃO DA INSPEÇÃO" if i in det else "NÃO APLICADA")
+                     for i in t["id"]]
     t["tipo_detectado"] = [det.get(i, "") for i in t["id"]]
     t["tipo_informado"] = t["tipo"]
     return t[cols].sort_values(["data", "frota"], ascending=[False, True]).reset_index(drop=True)
@@ -1202,7 +1234,7 @@ def executar(laudo, entradas=None, saida="saida", app=None):
     ev = consolidar_eventos(ev_i, ev_o, achados, tem_os=tem_os, inicio_os=inicio_os)
     # intervencoes lancadas no app: so data/horimetro do giro/troca que a inspecao detectou (o tipo vem da inspecao)
     iv = intervencoes_app(d, app, achados)
-    ev = aplicar_intervencoes_app(ev, iv, achados)
+    ev = aplicar_intervencoes_app(ev, iv, achados, d)
     interv = tabela_intervencoes(iv, ev)
     c = montar_ciclos(d, ev)
     c = filtrar_validos(c, achados)

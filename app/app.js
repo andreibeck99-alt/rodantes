@@ -1,7 +1,7 @@
 /* app.js — telas e fluxo do PWA "Inspeção de Rodantes". */
 (function () {
   'use strict';
-  var VERSAO_APP = 'v1.2.1';   // manter igual a VERSAO em sw.js
+  var VERSAO_APP = 'v1.2.2';   // manter igual a VERSAO em sw.js
   var ITM = window.ITM, DB = window.DB, Sync = window.Sync, Auth = window.Auth, V = window.Validacao, Adaptadores = window.Adaptadores;
 
   var $ = function (s, el) { return (el || document).querySelector(s); };
@@ -139,10 +139,24 @@
     });
   }
 
-  /** Fase da frota pelo cadastro (o que a inspeção e o agente definiram). */
-  function faseCadastro(codigo) {
+  /**
+   * Fase atual da frota ('1' ou '2'): a do cadastro, corrigida pela última intervenção lançada neste aparelho
+   * (não cancelada, ainda não processada) com data igual ou posterior à última inspeção do cadastro.
+   * A intervenção vale mesmo sem a inspeção confirmar.
+   */
+  function faseAtual(codigo) {
     var f = frotaPor(codigo);
-    return f && String(f.fase) === '2' ? '2' : '1';
+    var fase = f && String(f.fase) === '2' ? '2' : '1';
+    var desde = f && (f.ult_data || f.data) ? String(f.ult_data || f.data).slice(0, 10) : '';
+    return Promise.all([DB.todos('eventos'), DB.todos('cancelamentos')]).then(function (r) {
+      var canc = {}; r[1].forEach(function (c) { canc[c.id] = true; });
+      var evs = r[0].filter(function (e) {
+        return String(e.data.frota) === String(codigo) && !canc[e.id] && e.estado !== 'RECUSADA' && e.estado !== 'PROCESSADA' &&
+          e.data.data >= desde && (e.data.tipo === 'GIRO' || e.data.tipo === 'DESTRUICAO');
+      }).sort(function (a, b) { return (a.data.data + a.data.criado_em).localeCompare(b.data.data + b.data.criado_em); });
+      if (evs.length) fase = evs[evs.length - 1].data.tipo === 'GIRO' ? '2' : '1';
+      return fase;
+    });
   }
 
   function opcoesFrotaHtml() {
@@ -171,8 +185,9 @@
   function infoEvento() {
     var cod = $('#e-frota').value, f = frotaPor(cod), info = $('#e-info');
     if (!f) { info.textContent = ''; return; }
-    ultimaInspecao(cod).then(function (u) {
-      info.textContent = f.modelo + ' · ' + (f.unidade || '—') + ' · pela inspeção: ' + (faseCadastro(cod) === '2' ? '2ª vida (girada)' : '1ª vida') +
+    Promise.all([faseAtual(cod), ultimaInspecao(cod)]).then(function (r) {
+      var u = r[1];
+      info.textContent = f.modelo + ' · ' + (f.unidade || '—') + ' · agora: ' + (r[0] === '2' ? '2ª vida (girada)' : '1ª vida') +
         ' · última inspeção: ' + (u ? V.dataBR(u.data) + ', ' + fmt(u.horimetro) + ' h' : 'sem registro');
     });
   }
@@ -187,8 +202,8 @@
     $$('#form-evento .invalido').forEach(function (el) { el.classList.remove('invalido'); });
     btn.disabled = true;
     var liberar = function () { btn.disabled = false; };
-    ultimaInspecao(v.frota).then(function (ultima) {
-      var res = V.validarEvento(v, { hoje: hoje(), fase: faseCadastro(v.frota), ultima: ultima });
+    Promise.all([faseAtual(v.frota), ultimaInspecao(v.frota)]).then(function (r) {
+      var res = V.validarEvento(v, { hoje: hoje(), fase: r[0], ultima: r[1] });
       if (v.frota && !frota) res.erros.unshift({ campo: 'frota', msg: 'Frota fora do cadastro.' });
       if (res.erros.length) {
         res.erros.forEach(function (e) { var el = $('#e-' + e.campo); if (el) el.classList.add('invalido'); });
@@ -200,7 +215,7 @@
       var pergunta = res.avisos.length
         ? modal('Confira os avisos', resumo + '<ul id="lista-avisos-evento">' + res.avisos.map(function (a) { return '<li>' + esc(a.msg) + '</li>'; }).join('') + '</ul>',
           [{ rotulo: 'Corrigir', valor: false, classe: 'secundario' }, { rotulo: 'Salvar mesmo assim', valor: true, classe: 'primario' }])
-        : modal('Confirmar lançamento', resumo + '<p>Quando a inspeção detectar o giro/troca desta frota, esta data e este horímetro passam a valer para ele.</p>',
+        : modal('Confirmar lançamento', resumo + '<p>Vale já na próxima atualização do dashboard. Se a inspeção detectar o giro/troca, vale o tipo da inspeção com esta data e este horímetro.</p>',
           [{ rotulo: 'Voltar', valor: false, classe: 'secundario' }, { rotulo: 'Salvar', valor: true, classe: 'primario' }]);
       return pergunta.then(function (ok) {
         if (!ok) return;
@@ -439,6 +454,11 @@
     if (f) {
       var sim = String(f.fase) === '2';
       $$('input[name="girada"]').forEach(function (r) { r.checked = r.value === (sim ? 'SIM' : 'NÃO'); });
+      faseAtual(cod).then(function (fase) {   // intervenção lançada no aparelho e ainda não processada
+        if ($('#c-frota').value !== cod || fase === (sim ? '2' : '1')) return;
+        $$('input[name="girada"]').forEach(function (r) { r.checked = r.value === (fase === '2' ? 'SIM' : 'NÃO'); });
+        atualizarPrevia();
+      });
     }
     var info = $('#info-frota');
     if (!f) { info.textContent = ''; }
@@ -569,8 +589,8 @@
       caixa.innerHTML = itens.map(function (i) {
         var d = i.data, c = canc[i.id], st = statusDe(i, c);
         if (i._evento) {
-          if (!c && i.estado === 'ENVIADA') st.extra = 'Aguardando a inspeção detectar o giro/troca desta frota.';
-          if (!c && i.estado === 'PROCESSADA') st.extra = 'Aplicada: data e horímetro usados no giro/troca detectado na inspeção.';
+          if (!c && i.estado === 'ENVIADA') st.extra = 'Enviada: vale na próxima atualização do dashboard.';
+          if (!c && i.estado === 'PROCESSADA') st.extra = 'Aplicada no dashboard.';
           if (!c && i.estado === 'PROCESSADA') st.rotulo = 'Aplicada';
           return '<article class="item evento ' + (c ? 'cancelada' : '') + '" data-id="' + esc(i.id) + '">' +
             '<div class="linha1"><span>⟲ ' + (d.tipo === 'GIRO' ? 'GIRO' : d.tipo === 'DESTRUICAO' ? 'DESTRUIÇÃO' : 'INTERVENÇÃO') + ' · Frota ' + esc(d.frota) + '</span>' +

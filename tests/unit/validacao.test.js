@@ -57,8 +57,8 @@ test('lançamento de giro/destruição: obrigatórios, data futura e avisos de f
   const ev = { tipo: 'GIRO', frota: '9001', data: '2026-11-20', horimetro: '1500' };
   const ctx = { hoje: '2026-11-26', fase: '1', ultima: { data: '2026-11-10', horimetro: 1400 } };
   assert.deepEqual(validarEvento(ev, ctx), { erros: [], avisos: [] });
-  assert.deepEqual(validarEvento({}, ctx).erros.map((e) => e.campo).sort(), ['data', 'frota', 'horimetro']);   // tipo é opcional
-  assert.deepEqual(validarEvento({ ...ev, tipo: '' }, ctx), { erros: [], avisos: [] });
+  assert.deepEqual(validarEvento({}, ctx).erros.map((e) => e.campo).sort(), ['data', 'frota', 'horimetro', 'tipo']);   // tipo obrigatório
+  assert.ok(validarEvento({ ...ev, tipo: '' }, ctx).erros.some((e) => e.campo === 'tipo'));
   assert.ok(validarEvento({ ...ev, tipo: 'TROCA' }, ctx).erros.some((e) => e.campo === 'tipo'));
   assert.ok(validarEvento({ ...ev, data: '2026-11-27' }, ctx).erros.some((e) => /futura/.test(e.msg)));
   assert.ok(validarEvento(ev, { ...ctx, fase: '2' }).avisos.some((a) => /já consta como girada/.test(a.msg)));

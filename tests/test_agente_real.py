@@ -243,22 +243,25 @@ def test_sincronizar_com_agente_real(api, tmp_path, monkeypatch):
     giro = ev_bd[ev_bd["os"].astype(str).str.contains(f"APP:{ev_ok['id']}", regex=False)]
     assert len(giro) == 1 and giro.iloc[0]["tipo"] == "GIRO" and giro.iloc[0]["fonte"] == "INSPECAO+APP"
     assert float(giro.iloc[0]["horimetro"]) == h_giro and str(giro.iloc[0]["data"])[:10] == d_giro
-    assert not ev_bd["os"].astype(str).str.contains(ev_espera["id"], regex=False).any()   # não cria evento
+    # 9501: nada detectado na inspeção -> o lançamento vale sozinho; sem tipo, deduzido pela fase da frota
+    criado = ev_bd[ev_bd["os"].astype(str).str.contains(f"APP:{ev_espera['id']}", regex=False)]
+    tipo_9501 = "DESTRUICAO" if ult_9501["girada"] == "SIM" else "GIRO"
+    assert len(criado) == 1 and criado.iloc[0]["fonte"] == "APP" and criado.iloc[0]["tipo"] == tipo_9501
     assert not ev_bd["os"].astype(str).str.contains(ev_errado["id"], regex=False).any()   # cancelado
-    assert cad["9501"]["fase"] == ("2" if ult_9501["girada"] == "SIM" else "1")          # fase segue a inspeção
+    assert cad["9501"]["fase"] == ("1" if tipo_9501 == "DESTRUICAO" else "2")            # fase muda pelo lançamento
     st_ev = chamar(api, "/api/status", {"ids": [ev_ok["id"], ev_espera["id"], ev_errado["id"]], "chaves": []})["inspecoes"]
     assert st_ev[ev_ok["id"]]["status"] == "PROCESSADO"
-    assert st_ev[ev_espera["id"]]["status"] == "PENDENTE" and st_ev[ev_errado["id"]]["status"] == "PENDENTE"
+    assert st_ev[ev_espera["id"]]["status"] == "PROCESSADO" and st_ev[ev_errado["id"]]["status"] == "PENDENTE"
 
     # dashboard: lista de intervenções e, por frota, última inspeção e última intervenção (planejamento e histórico)
     iv = {r["id"]: r for r in json.loads((dash / "intervencoes.json").read_text(encoding="utf-8"))["rows"]}
     assert set(iv) == {ev_ok["id"], ev_espera["id"]}                                     # cancelada não aparece
-    assert iv[ev_ok["id"]]["situacao"] == "APLICADA" and iv[ev_ok["id"]]["tipo_detectado"] == "GIRO"
-    assert iv[ev_espera["id"]]["situacao"] == "AGUARDANDO INSPEÇÃO"
+    assert iv[ev_ok["id"]]["situacao"] == "CONFIRMADA PELA INSPEÇÃO" and iv[ev_ok["id"]]["tipo_detectado"] == "GIRO"
+    assert iv[ev_espera["id"]]["situacao"] == "SEM CONFIRMAÇÃO DA INSPEÇÃO" and iv[ev_espera["id"]]["tipo_detectado"] == tipo_9501
     fr = {r["frota"]: r for r in json.loads((dash / "frotas.json").read_text(encoding="utf-8"))["rows"]}
     assert fr["9001"]["ultima_inspecao_data"] == d1 and fr["9001"]["ultima_inspecao_origem"] == "APP"
-    assert fr["9501"]["ultima_intervencao_data"] == d_futuro and fr["9501"]["ultima_intervencao_situacao"] == "AGUARDANDO INSPEÇÃO"
-    assert fr["9003"]["ultima_intervencao_tipo"] == "GIRO" and fr["9003"]["ultima_intervencao_situacao"] == "APLICADA"
+    assert fr["9501"]["ultima_intervencao_data"] == d_futuro and fr["9501"]["ultima_intervencao_situacao"] == "SEM CONFIRMAÇÃO DA INSPEÇÃO"
+    assert fr["9003"]["ultima_intervencao_tipo"] == "GIRO" and fr["9003"]["ultima_intervencao_situacao"] == "CONFIRMADA PELA INSPEÇÃO"
     assert fr["9002"]["ultima_intervencao_data"] is None                                 # só tinha a cancelada
     for ds in ("safra_frotas", "ultimo_rodante"):
         linha = json.loads((dash / f"{ds}.json").read_text(encoding="utf-8"))["rows"][0]
@@ -268,7 +271,7 @@ def test_sincronizar_com_agente_real(api, tmp_path, monkeypatch):
 
     leia = (dash / "LEIAME_ATUALIZACAO.txt").read_text(encoding="utf-8")
     assert "INSPEÇÕES NOVAS (2)" in leia and "CANCELADAS APLICADAS (2)" in leia and "horímetro digitado errado" in leia
-    assert "INTERVENÇÕES DO APP APLICADAS – data/horímetro do giro/troca detectado na inspeção (1)" in leia
-    assert "AGUARDANDO A INSPEÇÃO DETECTAR O GIRO/TROCA (1)" in leia and "Frota 9501" in leia
+    assert "INTERVENÇÕES DO APP APLICADAS – confirmadas pela inspeção ou valendo pelo lançamento (2)" in leia
+    assert "Frota 9501" in leia and "Frota 9003" in leia
     assert "Cadastro publicado para os aparelhos: 4 frotas." in leia
     assert isinstance(achados, str)

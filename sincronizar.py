@@ -434,7 +434,7 @@ def executar(c: dict) -> dict:
         LOG.warning("   %d inspeção(ões) não entraram na base e ficam PENDENTE: %s", len(nao_mescladas), nao_mescladas[:10])
     ev_novos = [e for e in leitura["eventos"]
                 if str(e["data"].get("status")) != "PROCESSADO" and str(e["id"]) not in ids_cancelados]
-    # intervenção do app só conta como processada quando o agente a aplicou a um giro/troca detectado na inspeção
+    # intervenção do app conta como processada quando o agente a aplicou (confirmada pela inspeção ou valendo sozinha)
     aplicadas = intervencoes_aplicadas(Path(c["saida"]) / "Base_Rodantes.xlsx")
     ev_usados = [e for e in ev_novos if str(e["id"]) in ids_depois and str(e["id"]) in aplicadas]
     ev_aguardando = [e for e in ev_novos if str(e["id"]) in ids_depois and str(e["id"]) not in aplicadas]
@@ -492,9 +492,9 @@ def gravar_leiame(p: Path, r: dict, c: dict):
         t = {"GIRO": "giro", "DESTRUICAO": "destruição"}.get(e["data"].get("tipo") or "", "tipo não informado")
         return (f"  - Frota {e['data'].get('frota')} | {dbr(e['data'].get('data'))} | {hfmt(e['data'].get('horimetro'))} h | "
                 f"informado: {t} | por {e['autor']}" + (f" | obs: {e['data'].get('obs')}" if e["data"].get("obs") else "") + f" | id {e['id']}")
-    L += ["", f"INTERVENÇÕES DO APP APLICADAS – data/horímetro do giro/troca detectado na inspeção ({len(r.get('eventos', []))})"]
+    L += ["", f"INTERVENÇÕES DO APP APLICADAS – confirmadas pela inspeção ou valendo pelo lançamento ({len(r.get('eventos', []))})"]
     L += [linha_iv(e) for e in r.get("eventos", [])] or ["  (nenhuma)"]
-    L += ["", f"INTERVENÇÕES DO APP AGUARDANDO A INSPEÇÃO DETECTAR O GIRO/TROCA ({len(r.get('eventos_aguardando', []))})"]
+    L += ["", f"INTERVENÇÕES DO APP NÃO APLICADAS – sem data/horímetro ou frota sem inspeções ({len(r.get('eventos_aguardando', []))})"]
     L += [linha_iv(e) for e in r.get("eventos_aguardando", [])] or ["  (nenhuma)"]
     L += ["", f"INSPEÇÕES CANCELADAS APLICADAS ({len(r['canceladas'])})"]
     L += [f"  - Frota {x.get('frota')} | {dbr(x.get('data'))} | {hfmt(x.get('horimetro'))} h | "
